@@ -2058,7 +2058,7 @@ function getSettings() {
     stockMode: val("enStockMode") || "all",
     recipeLvMap: recipeLvMode === "each" ? Object.assign({}, recipeLvMap) : null,
     teamSize: TEAM_SIZE,
-    scope: val("enScope") || "core",
+    scope: val("enScope") || "both",
     ex, effects: list,
     dishMul: prod("dishMult"), potAdd: sum("potAdd"), potMult: prod("potMult"), cookHeal: sum("cookHeal"),
     ingBoost: list.filter(e => e.kind === "ingBoost" && e.ing).map(e => ({ ing: e.ing, m: e.value > 0 ? e.value : 1 }))
