@@ -629,6 +629,13 @@
     <div class="pks-sw"><select id="enEffort">
       <option value="fast">速い（目安）</option><option value="normal" selected>標準</option><option value="deep">じっくり（時間がかかります）</option></select></div>
   </div>
+  <div class="field" style="margin-top:10px;margin-bottom:0;">
+    <label for="enScope">探索の範囲</label>
+    <div class="pks-sw"><select id="enScope">
+      <option value="core">主要な役から始める（好物のきのみ・食材・料理チャンス・げんきオール）→ そのあと全候補で入れ替え</option>
+      <option value="all">全候補から探す</option>
+      <option value="both">両方試して、よいほうを採用（時間は約2倍）</option></select></div>
+  </div>
   <button class="pks-btn-primary" id="btnRun" onclick="runOptimizer()">最適化する →</button>
   <div id="optProgress" class="pks-progress pks-hidden"><div id="optBar"></div></div>
   <div id="optMsg" class="pks-save-msg"></div>
@@ -662,11 +669,11 @@
 
 </div>
 
-<p class="pks-footnote">豆腐メンタルパパのポケモンスリープ攻略ツール<br><span id="verStamp">ver. 2026-11-29 エナジー最適化ツール v6.6</span></p>
+<p class="pks-footnote">豆腐メンタルパパのポケモンスリープ攻略ツール<br><span id="verStamp">ver. 2026-11-29 エナジー最適化ツール v6.7</span></p>
 </div>
 
 <script src="calc.js?v=1.0"></script>
-<script src="optimizer.js?v=6.6"></script>
+<script src="optimizer.js?v=6.7"></script>
 
 </body>
 </html>
