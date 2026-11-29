@@ -1048,7 +1048,7 @@ function createSearch(C, set, R, opts) {
   const n = C.length, size = Math.max(1, Math.min(set.teamSize || TEAM_SIZE, n)), rnd = makeRng(opts.seed || 20261110);
   const idx = Array.from({ length: n }, (_, i) => i);
   for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
-  const init = idx.slice(0, size);
+  const init = opts.init ? opts.init.slice() : idx.slice(0, size);
   let cur = Array.from({ length: 21 }, () => init.slice());
   let curEv = evaluatePlan(cur, C, set, R);
   const score = (ev, sc) => ev.total * (1 - SWAP_PENALTY * changeCount(sc));
@@ -2424,6 +2424,74 @@ function* refineGen(search, C, set, R) {
   }
 }
 
+/* ===== 編成の探索（固定編成の山登り → 有力候補に絞った組み合わせ探索 → 仕上げ）===== */
+// 候補が多いと、ランダムな入れ替えだけでは、よい組み合わせにたどり着きにくい。
+// ①まず、5体固定の編成を「全部の入れ替え」から一番よいものを選ぶ山登りで求める（複数回）
+// ②その編成と、入れ替えると効果が高い候補だけに絞って、時間帯ごとの入れ替えを探す
+// ③最後に、厳しい評価で、1体ずつ入れ替えを試す（仕上げ）
+function* fullGen(C, set, R, effort, out) {
+  const n = C.length, size = Math.max(1, Math.min(set.teamSize || TEAM_SIZE, n));
+  const rnd = makeRng(20261110);
+  const fixed = team => Array.from({ length: 21 }, () => team.slice());
+  const evalTeam = team => evaluatePlan(fixed(team), C, set, R).total;
+  let team, teamV, scoreY = null;
+  if (n <= size) {
+    team = Array.from({ length: n }, (_, i) => i);
+    teamV = evalTeam(team);
+  } else {
+    const restarts = Math.max(1, Math.round(2 * effort));
+    const est = restarts * 4 * (n - size) * size + (n - size) * size;
+    let evals = 0;
+    for (let r = 0; r < restarts; r++) {
+      const idx = Array.from({ length: n }, (_, i) => i);
+      for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
+      let t = idx.slice(0, size), v = evalTeam(t);
+      for (let pass = 0; pass < 15; pass++) {
+        let bv = v, bm = null;
+        for (let pos = 0; pos < size; pos++) for (let y = 0; y < n; y++) {
+          if (t.includes(y)) continue;
+          const t2 = t.slice(); t2[pos] = y;
+          const v2 = evalTeam(t2); evals++;
+          if (v2 > bv * (1 + 1e-9)) { bv = v2; bm = [pos, y]; }
+          if (evals % 3 === 0) yield { p: Math.min(0.3, 0.3 * evals / est), msg: "編成を探しています（固定の5体）…" };
+        }
+        if (!bm) break;
+        t[bm[0]] = bm[1]; v = bv;
+      }
+      if (!team || v > teamV) { team = t.slice(); teamV = v; }
+    }
+    scoreY = new Array(n).fill(-Infinity);   // 各候補を、いまの5体の誰かと入れ替えたときの、一番よい値
+    for (let pos = 0; pos < size; pos++) for (let y = 0; y < n; y++) {
+      if (team.includes(y)) continue;
+      const t2 = team.slice(); t2[pos] = y;
+      const v2 = evalTeam(t2); evals++;
+      if (v2 > scoreY[y]) scoreY[y] = v2;
+      if (evals % 3 === 0) yield { p: Math.min(0.35, 0.3 * evals / est), msg: "有力な候補を選んでいます…" };
+    }
+  }
+  const others = [];
+  if (scoreY) {
+    const K = Math.min(n - size, Math.max(8, Math.ceil(n * 0.25)));
+    for (let y = 0; y < n; y++) if (!team.includes(y)) others.push(y);
+    others.sort((a, b) => scoreY[b] - scoreY[a]);
+    others.length = K;
+  }
+  const poolIdx = team.concat(others);
+  const Cp = poolIdx.map(i => C[i]);
+  const sp = createSearch(Cp, set, R, { init: team.map((_, k) => k), phase1Iters: Math.max(1, Math.round(100 * effort)), phase2Iters: Math.max(1, Math.round(1500 * effort)), seed: 20261110 });
+  while (!sp.done) {
+    sp.step(3);
+    yield { p: 0.4 + 0.4 * sp.progress(), msg: "時間帯ごとの入れ替えを探しています…" };
+  }
+  out.best = sp.best.map(b => b.map(k => poolIdx[k]));
+  out.bestEv = evaluatePlan(out.best, C, set, R);
+  out.baselineSched = fixed(team);
+  out.baseline = evaluatePlan(out.baselineSched, C, set, R);
+  const g = refineGen(out, C, set, R);
+  for (let r = g.next(); !r.done; r = g.next()) yield { p: 0.8 + 0.2 * Math.min(1, r.value), msg: "仕上げ：入れ替えを試しています…" };
+  out.done = true;
+}
+
 /* ===== 実行 ===== */
 let optRunning = false;
 function setOptMsg(t, ok) {
@@ -2454,25 +2522,28 @@ function runOptimizer() {
   const R = RECIPES.filter(r => !set.genre || r.genre === set.genre);   // 概算値のレシピも常に候補に入れる
   if (R.some(r => r.estimated)) warnings.push("概算値のレシピ（" + R.filter(r => r.estimated).map(r => r.label).join("、") + "）は、基本エナジーを食材数から推定した値です。ゲーム内の値と違う場合は教えてください");
   const effort = { fast: 0.4, normal: 1, deep: 3 }[document.getElementById("enEffort")?.value] || 1;
-  // 候補が増えるほど探す組み合わせが増えるので、24体を超えた分は探索回数を比例して増やす（上限なし）
-  const nScale = Math.max(1, C.length / 24);
-  const search = createSearch(C, set, R, { phase1Iters: Math.round(250 * effort * nScale), phase2Iters: Math.round(1500 * effort * nScale) });
+  const search = { done: false };
+  const gen = fullGen(C, set, R, effort, search);
   optRunning = true;
   const btn = document.getElementById("btnRun"), bar = document.getElementById("optBar"), wrap = document.getElementById("optProgress");
   btn.disabled = true; wrap.classList.remove("pks-hidden"); bar.style.width = "0%";
   document.getElementById("optResult").innerHTML = "";
-  let refine = null;
+  let lastMsg = "";
   const tick = () => {
     const t0 = performance.now();
-    while (!search.done && performance.now() - t0 < 30) search.step(1);
-    bar.style.width = Math.round(search.progress() * 100) + "%";
-    if (!search.done) { setTimeout(tick, 0); return; }
-    if (!refine) { refine = refineGen(search, C, set, R); setOptMsg("仕上げ：入れ替えを試しています…", true); }
     let fin = false;
-    while (performance.now() - t0 < 30) {
-      const r = refine.next();
-      if (r.done) { fin = true; break; }
-      bar.style.width = Math.round(r.value * 100) + "%";
+    try {
+      while (performance.now() - t0 < 30) {
+        const r = gen.next();
+        if (r.done) { fin = true; break; }
+        bar.style.width = Math.round(r.value.p * 100) + "%";
+        if (r.value.msg !== lastMsg) { lastMsg = r.value.msg; setOptMsg(r.value.msg, true); }
+      }
+    } catch (e) {
+      console.warn(e);
+      optRunning = false; btn.disabled = false; wrap.classList.add("pks-hidden");
+      setOptMsg("最適化の途中でエラーが出ました", false);
+      return;
     }
     if (!fin) { setTimeout(tick, 0); return; }
     setOptMsg("", true);
