@@ -2362,6 +2362,68 @@ function renderOptResult(search, C, set, R, warnings) {
   host.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
+/* ===== 仕上げ：使われているポケモンを1体ずつ別の候補に入れ替えて、厳しい評価で比べ直す ===== */
+// 探索は「週に集めた食材をどの食事にも使える」という簡易な評価で編成を選ぶため、最終の献立（その食事の時点までに集まった食材だけで作る）では
+// かえって弱い編成になることがある。そこで、最後に厳しい評価で入れ替えを試し、上がるものだけを採用する
+function* refineGen(search, C, set, R) {
+  const n = C.length;
+  const size = Math.max(1, Math.min(set.teamSize || TEAM_SIZE, n));
+  if (n <= size) return;
+  const strict = sc => {
+    const ev = evaluatePlan(sc, C, set, R);
+    const tl = timelinePlan(sc, C, set, R, ev, 1200);
+    return tl.sim.berryE + tl.sim.skillE + tl.dish.value;
+  };
+  const swapAll = (sc, x, y, filler) => sc.map(blk => {
+    const b = blk.slice(), ix = b.indexOf(x);
+    if (ix < 0) return b;
+    if (!b.includes(y)) { b[ix] = y; return b; }
+    const f = filler.find(z => z !== x && !b.includes(z));
+    if (f !== undefined) b[ix] = f;
+    return b;
+  });
+  const sameSched = (a, b) => a.every((blk, i) => blk.every((v, q) => v === b[i][q]));
+  let cur = search.best.map(a => a.slice());
+  let curS = strict(cur);
+  const startS = curS;
+  yield 0;
+  for (let round = 0; round < 3; round++) {
+    const use = new Array(n).fill(0);
+    for (const blk of cur) for (const i of blk) use[i]++;
+    const used = [], filler = [];
+    for (let i = 0; i < n; i++) if (use[i] > 0) used.push(i);
+    for (let i = 0; i < n; i++) filler.push(i);
+    filler.sort((a, b) => use[b] - use[a] || a - b);
+    const variants = [];
+    for (let u = 0; u < used.length; u++) {
+      const x = used[u], cheap = [];
+      for (let y = 0; y < n; y++) {
+        if (y === x) continue;
+        const sc = swapAll(cur, x, y, filler);
+        if (sameSched(sc, cur)) continue;
+        cheap.push({ sc, t: evaluatePlan(sc, C, set, R).total });
+        if (cheap.length % 4 === 0) yield (round + (u / used.length) * 0.5) / 3;
+      }
+      cheap.sort((a, b) => b.t - a.t);
+      for (const v of cheap.slice(0, 2)) variants.push(v.sc);
+      yield (round + ((u + 1) / used.length) * 0.5) / 3;
+    }
+    let bestSc = null, bestS = curS;
+    for (let v = 0; v < variants.length; v++) {
+      const s = strict(variants[v]);
+      if (s > bestS) { bestS = s; bestSc = variants[v]; }
+      yield (round + 0.5 + ((v + 1) / variants.length) * 0.5) / 3;
+    }
+    if (!bestSc || bestS < curS * 1.0005) break;   // 上がり幅が小さいなら採用しない
+    cur = bestSc; curS = bestS;
+  }
+  if (curS > startS * 1.0005) {
+    search.best = cur;
+    search.bestEv = evaluatePlan(cur, C, set, R);
+    search.refinedGain = (curS / startS - 1) * 100;
+  }
+}
+
 /* ===== 実行 ===== */
 let optRunning = false;
 function setOptMsg(t, ok) {
@@ -2399,11 +2461,22 @@ function runOptimizer() {
   const btn = document.getElementById("btnRun"), bar = document.getElementById("optBar"), wrap = document.getElementById("optProgress");
   btn.disabled = true; wrap.classList.remove("pks-hidden"); bar.style.width = "0%";
   document.getElementById("optResult").innerHTML = "";
+  let refine = null;
   const tick = () => {
     const t0 = performance.now();
     while (!search.done && performance.now() - t0 < 30) search.step(1);
     bar.style.width = Math.round(search.progress() * 100) + "%";
     if (!search.done) { setTimeout(tick, 0); return; }
+    if (!refine) { refine = refineGen(search, C, set, R); setOptMsg("仕上げ：入れ替えを試しています…", true); }
+    let fin = false;
+    while (performance.now() - t0 < 30) {
+      const r = refine.next();
+      if (r.done) { fin = true; break; }
+      bar.style.width = Math.round(r.value * 100) + "%";
+    }
+    if (!fin) { setTimeout(tick, 0); return; }
+    setOptMsg("", true);
+    if (search.refinedGain > 0) warnings.push(`仕上げの比較で、ポケモンの入れ替えにより、週合計が約${search.refinedGain.toFixed(1)}%上がりました`);
     optRunning = false; btn.disabled = false; wrap.classList.add("pks-hidden");
     try { renderOptResult(search, C, set, R, warnings); }
     catch (e) { console.warn(e); setOptMsg("結果の表示でエラーが出ました", false); }
