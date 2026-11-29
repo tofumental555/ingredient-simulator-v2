@@ -1856,7 +1856,7 @@ function restoreResult() {
 
 /* ===== ①条件の保存・復元（前回の入力を次回も使う）===== */
 const COND_KEY = "pks_opt_cond_v1";
-const COND_FIELDS = ["enMode", "enMain", "enSub1", "enSub2", "enExBuff", "enField", "enPot", "enE0", "enGenre", "enStock", "enStockMode", "enEffort", "enStockInput", "enCarryBoost", "enCarryPot", "enCarryCC"];
+const COND_FIELDS = ["enMode", "enMain", "enSub1", "enSub2", "enExBuff", "enField", "enPot", "enE0", "enGenre", "enStock", "enStockMode", "enEffort", "enScope", "enStockInput", "enCarryBoost", "enCarryPot", "enCarryCC"];
 let condReady = false;
 function saveCond() {
   if (!condReady) return;
@@ -2058,6 +2058,7 @@ function getSettings() {
     stockMode: val("enStockMode") || "all",
     recipeLvMap: recipeLvMode === "each" ? Object.assign({}, recipeLvMap) : null,
     teamSize: TEAM_SIZE,
+    scope: val("enScope") || "core",
     ex, effects: list,
     dishMul: prod("dishMult"), potAdd: sum("potAdd"), potMult: prod("potMult"), cookHeal: sum("cookHeal"),
     ingBoost: list.filter(e => e.kind === "ingBoost" && e.ing).map(e => ({ ing: e.ing, m: e.value > 0 ? e.value : 1 }))
@@ -2429,53 +2430,64 @@ function* refineGen(search, C, set, R) {
 // ①まず、5体固定の編成を「全部の入れ替え」から一番よいものを選ぶ山登りで求める（複数回）
 // ②その編成と、入れ替えると効果が高い候補だけに絞って、時間帯ごとの入れ替えを探す
 // ③最後に、厳しい評価で、1体ずつ入れ替えを試す（仕上げ）
+// 主要な役：好物のきのみ・食材とくい・料理チャンス・げんき回復（オール／みかづきのいのり）
+function isCoreRole(c) {
+  return (c.category === "きのみ" && c.isFav) || c.category === "食材" || c.kind === "cc" || c.kind === "all" || (c.kind === "bbGroup" && c.val > 0);
+}
 function* fullGen(C, set, R, effort, out) {
-  const n = C.length, size = Math.max(1, Math.min(set.teamSize || TEAM_SIZE, n));
+  const nAll = C.length, size = Math.max(1, Math.min(set.teamSize || TEAM_SIZE, nAll));
+  // 探索の範囲：主要な役の候補が5体以上いれば、まず「固定の5体」をその候補だけから選ぶ。そのあとの入れ替えの探索は、全候補を対象にする
+  let base = C.map((_, i) => i);
+  out.coreCount = 0;
+  if (set.scope !== "all") {
+    const core = base.filter(i => isCoreRole(C[i]));
+    if (core.length >= size && core.length < nAll) { base = core; out.coreCount = core.length; }
+  }
+  const n = base.length;
   const rnd = makeRng(20261110);
   const fixed = team => Array.from({ length: 21 }, () => team.slice());
-  const evalTeam = team => evaluatePlan(fixed(team), C, set, R).total;
-  let team, teamV, scoreY = null;
+  const evalTeam = team => evaluatePlan(fixed(team), C, set, R).total;   // team は全候補の番号
+  let team, teamV, evals = 0;
   if (n <= size) {
-    team = Array.from({ length: n }, (_, i) => i);
+    team = base.slice(0, size);
     teamV = evalTeam(team);
   } else {
     const restarts = Math.max(1, Math.round(2 * effort));
-    const est = restarts * 4 * (n - size) * size + (n - size) * size;
-    let evals = 0;
+    const est = restarts * 4 * (n - size) * size + (nAll - size) * size;
     for (let r = 0; r < restarts; r++) {
-      const idx = Array.from({ length: n }, (_, i) => i);
+      const idx = base.slice();
       for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
       let t = idx.slice(0, size), v = evalTeam(t);
       for (let pass = 0; pass < 15; pass++) {
         let bv = v, bm = null;
-        for (let pos = 0; pos < size; pos++) for (let y = 0; y < n; y++) {
+        for (let pos = 0; pos < size; pos++) for (const y of base) {
           if (t.includes(y)) continue;
           const t2 = t.slice(); t2[pos] = y;
           const v2 = evalTeam(t2); evals++;
           if (v2 > bv * (1 + 1e-9)) { bv = v2; bm = [pos, y]; }
-          if (evals % 3 === 0) yield { p: Math.min(0.3, 0.3 * evals / est), msg: "編成を探しています（固定の5体）…" };
+          if (evals % 3 === 0) yield { p: Math.min(0.3, 0.3 * evals / est), msg: out.coreCount ? "主要な役の候補で、固定の5体を探しています…" : "固定の5体を探しています…" };
         }
         if (!bm) break;
         t[bm[0]] = bm[1]; v = bv;
       }
       if (!team || v > teamV) { team = t.slice(); teamV = v; }
     }
-    scoreY = new Array(n).fill(-Infinity);   // 各候補を、いまの5体の誰かと入れ替えたときの、一番よい値
-    for (let pos = 0; pos < size; pos++) for (let y = 0; y < n; y++) {
+  }
+  // 各候補（全候補）を、いまの5体の誰かと入れ替えたときの、一番よい値
+  const scoreY = new Array(nAll).fill(-Infinity);
+  if (nAll > size) {
+    for (let pos = 0; pos < size; pos++) for (let y = 0; y < nAll; y++) {
       if (team.includes(y)) continue;
       const t2 = team.slice(); t2[pos] = y;
       const v2 = evalTeam(t2); evals++;
       if (v2 > scoreY[y]) scoreY[y] = v2;
-      if (evals % 3 === 0) yield { p: Math.min(0.35, 0.3 * evals / est), msg: "有力な候補を選んでいます…" };
+      if (evals % 3 === 0) yield { p: Math.min(0.38, 0.3 + 0.08 * Math.min(1, evals / (evals + 1))), msg: "有力な候補を選んでいます…" };
     }
   }
   const others = [];
-  if (scoreY) {
-    const K = Math.min(n - size, Math.max(8, Math.ceil(n * 0.25)));
-    for (let y = 0; y < n; y++) if (!team.includes(y)) others.push(y);
-    others.sort((a, b) => scoreY[b] - scoreY[a]);
-    others.length = K;
-  }
+  for (let y = 0; y < nAll; y++) if (!team.includes(y)) others.push(y);
+  others.sort((a, b) => scoreY[b] - scoreY[a]);
+  others.length = Math.min(others.length, Math.max(8, Math.ceil(nAll * 0.25)));
   const poolIdx = team.concat(others);
   const Cp = poolIdx.map(i => C[i]);
   const sp = createSearch(Cp, set, R, { init: team.map((_, k) => k), phase1Iters: Math.max(1, Math.round(100 * effort)), phase2Iters: Math.max(1, Math.round(1500 * effort)), seed: 20261110 });
@@ -2487,8 +2499,24 @@ function* fullGen(C, set, R, effort, out) {
   out.bestEv = evaluatePlan(out.best, C, set, R);
   out.baselineSched = fixed(team);
   out.baseline = evaluatePlan(out.baselineSched, C, set, R);
-  const g = refineGen(out, C, set, R);
-  for (let r = g.next(); !r.done; r = g.next()) yield { p: 0.8 + 0.2 * Math.min(1, r.value), msg: "仕上げ：入れ替えを試しています…" };
+  const g = refineGen(out, C, set, R);   // 仕上げ：厳しい評価で、全候補との1体ずつの入れ替えを試す
+  for (let r = g.next(); !r.done; r = g.next()) yield { p: 0.8 + 0.2 * Math.min(1, r.value), msg: "仕上げ：全候補で入れ替えを試しています…" };
+  out.done = true;
+}
+
+// 「両方試す」：主要な役から始める探索と、全候補から始める探索を両方行い、厳しい評価でよいほうを採用する
+function strictTotal(sc, C, set, R) {
+  const ev = evaluatePlan(sc, C, set, R);
+  const tl = timelinePlan(sc, C, set, R, ev, 1200);
+  return tl.sim.berryE + tl.sim.skillE + tl.dish.value;
+}
+function* bothGen(C, set, R, effort, out) {
+  const a = {}, b = {};
+  for (const r of fullGen(C, Object.assign({}, set, { scope: "core" }), R, effort, a)) yield { p: r.p * 0.48, msg: "（1/2）" + r.msg };
+  for (const r of fullGen(C, Object.assign({}, set, { scope: "all" }), R, effort, b)) yield { p: 0.48 + r.p * 0.48, msg: "（2/2）" + r.msg };
+  const w = strictTotal(a.best, C, set, R) >= strictTotal(b.best, C, set, R) ? a : b;
+  yield { p: 0.99, msg: "よいほうを選んでいます…" };
+  Object.assign(out, w);
   out.done = true;
 }
 
@@ -2523,7 +2551,7 @@ function runOptimizer() {
   if (R.some(r => r.estimated)) warnings.push("概算値のレシピ（" + R.filter(r => r.estimated).map(r => r.label).join("、") + "）は、基本エナジーを食材数から推定した値です。ゲーム内の値と違う場合は教えてください");
   const effort = { fast: 0.4, normal: 1, deep: 3 }[document.getElementById("enEffort")?.value] || 1;
   const search = { done: false };
-  const gen = fullGen(C, set, R, effort, search);
+  const gen = (set.scope === "both" ? bothGen : fullGen)(C, set, R, effort, search);
   optRunning = true;
   const btn = document.getElementById("btnRun"), bar = document.getElementById("optBar"), wrap = document.getElementById("optProgress");
   btn.disabled = true; wrap.classList.remove("pks-hidden"); bar.style.width = "0%";
@@ -2547,6 +2575,7 @@ function runOptimizer() {
     }
     if (!fin) { setTimeout(tick, 0); return; }
     setOptMsg("", true);
+    if (search.coreCount) warnings.push(`固定の5体は、主要な役（好物のきのみ・食材・料理チャンス・げんきオール）の${search.coreCount}体から選び、そのあとの入れ替えは全候補で探しました`);
     if (search.refinedGain > 0) warnings.push(`仕上げの比較で、ポケモンの入れ替えにより、週合計が約${search.refinedGain.toFixed(1)}%上がりました`);
     optRunning = false; btn.disabled = false; wrap.classList.add("pks-hidden");
     try { renderOptResult(search, C, set, R, warnings); }
