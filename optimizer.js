@@ -2520,6 +2520,232 @@ function* bothGen(C, set, R, effort, out) {
   out.done = true;
 }
 
+/* ===== スクリーンショット／テキストから、レシピレベルと備蓄食材を読み込む ===== */
+// 文字認識（Tesseract.js）はこの端末のブラウザ内で動く。画像はどこにも送らない（認識用のプログラムとデータだけ、CDNから読み込む）
+const OCR_JS_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
+function ocrNorm(s) {
+  return String(s || "").normalize("NFKC")
+    .replace(/[\u30A1-\u30F6]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60))   // カタカナ→ひらがな
+    .replace(/[—―－−一‐-]/g, "ー").replace(/[\s・.,，、。:：_~〜'’"“”()（）\[\]]/g, "").toLowerCase();
+}
+function ocrLev(a, b) {
+  const m = a.length, n = b.length;
+  if (!m) return n; if (!n) return m;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[n];
+}
+// 名前の候補の中から、いちばん近いものを探す。途中で切れた名前（2行に分かれた名前の1行目）も、前方一致として扱う
+function ocrBestMatch(text, names) {
+  const nt = ocrNorm(text);
+  if (nt.length < 3) return null;
+  let best = null;
+  names.forEach((name, i) => {
+    const nn = ocrNorm(name);
+    let sc = 1 - ocrLev(nt, nn) / Math.max(nt.length, nn.length);
+    if (nt.length >= 4 && nn.length > nt.length && nn.startsWith(nt)) sc = Math.max(sc, 0.85);
+    if (nn.length >= 5 && nt.length > nn.length && nt.includes(nn)) sc = Math.max(sc, 0.9);
+    if (!best || sc > best.score || (sc === best.score && nn.length < best.len)) best = { i, score: sc, len: nn.length };
+  });
+  return best && best.score >= 0.72 ? best : null;
+}
+const ocrCtr = l => ({ cx: (l.x0 + l.x1) / 2, cy: (l.y0 + l.y1) / 2 });
+function ocrDigits(s) { return String(s).replace(/[Oo〇]/g, "0").replace(/[lI|｜]/g, "1"); }
+
+// 食材の画面：「x21」のような個数と、その下の食材名を、位置で結びつける
+function parseStockLines(lines, W, H, ingNames) {
+  const counts = [], names = [];
+  let xCount = 0;
+  for (const l of lines) {
+    const t = l.text.replace(/\s/g, "");
+    const m = t.match(/^([xX×＊*]?)([0-9OolI|]{1,4})$/);
+    if (m && (m[1] || /^\d{1,3}$/.test(t))) {
+      if (m[1]) xCount++;
+      counts.push(Object.assign({ n: parseInt(ocrDigits(m[2]), 10), used: false, x: !!m[1] }, ocrCtr(l)));
+      continue;
+    }
+    const b = ocrBestMatch(l.text, ingNames);
+    if (b) names.push(Object.assign({ k: b.i }, ocrCtr(l)));
+  }
+  // 「x21」のような個数が3つ以上ある画面（バッグの食材画面）だけを対象にする。料理の画面の食材数を、備蓄と取り違えないため
+  if (xCount < 3) return {};
+  names.sort((a, b) => a.cy - b.cy || a.cx - b.cx);
+  const res = {};
+  for (const nm of names) {
+    if (res[nm.k] != null) continue;
+    let best = null, bd = Infinity;
+    for (const c of counts) {
+      const dy = nm.cy - c.cy, dx = Math.abs(nm.cx - c.cx);
+      if (c.used || dy <= 0 || dy > 0.13 * H || dx > 0.14 * W) continue;
+      const d = dy + dx * 0.5;
+      if (d < bd) { bd = d; best = c; }
+    }
+    if (best) { best.used = true; res[nm.k] = best.n; }
+  }
+  return res;
+}
+// 料理の画面：「Lv.70」と、その右下の料理名を、位置で結びつける
+function parseRecipeLines(lines, W, H, recNames) {
+  const lvs = [], names = [];
+  for (const l of lines) {
+    const t = l.text.replace(/\s/g, "");
+    const m = t.match(/[Ll][vVyY][.．,:]?([0-9OolI|]{1,2})$/);
+    if (m) { lvs.push(Object.assign({ lv: parseInt(ocrDigits(m[1]), 10), used: false }, ocrCtr(l))); continue; }
+    const b = ocrBestMatch(l.text, recNames);
+    if (b) names.push(Object.assign({ k: b.i }, ocrCtr(l)));
+  }
+  names.sort((a, b) => a.cy - b.cy || a.cx - b.cx);
+  const res = {};
+  for (const nm of names) {
+    if (res[nm.k] != null) continue;
+    let best = null, bd = Infinity;
+    for (const v of lvs) {
+      const dy = nm.cy - v.cy;
+      if (v.used || dy < -0.01 * H || dy > 0.075 * H || v.cx > nm.cx + 0.05 * W) continue;
+      const d = Math.abs(dy);
+      if (d < bd) { bd = d; best = v; }
+    }
+    if (best && best.lv >= 1 && best.lv <= 70) { best.used = true; res[nm.k] = best.lv; }
+  }
+  return res;
+}
+// テキスト入力：「料理名 レベル」「食材名 個数」を1行ずつ
+function parseTextImport(text, ingNames, recNames) {
+  const stock = {}, recipes = {}, bad = [];
+  for (const raw of String(text || "").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const m = line.normalize("NFKC").match(/^(.+?)[\s,:=\t]*(?:[Ll][Vv]\.?)?\s*[xX×]?\s*(\d+)\s*(?:個|こ)?$/);
+    if (!m) { bad.push(line); continue; }
+    const bi = ocrBestMatch(m[1], ingNames), br = ocrBestMatch(m[1], recNames), n = parseInt(m[2], 10);
+    if (br && (!bi || br.score >= bi.score)) recipes[br.i] = Math.min(70, Math.max(1, n));
+    else if (bi) stock[bi.i] = n;
+    else bad.push(line);
+  }
+  return { stock, recipes, bad };
+}
+
+/* --- 画面 --- */
+let ocrState = { recipes: {}, stock: {} };
+function setOcrMsg(t, ok = true) { const el = document.getElementById("ocrMsg"); if (el) { el.textContent = t; el.style.color = ok ? "var(--pks-green)" : "var(--pks-red)"; } }
+function loadTesseract() {
+  if (window.Tesseract) return Promise.resolve();
+  return new Promise((res, rej) => {
+    const s = document.createElement("script");
+    s.src = OCR_JS_URL; s.onload = res;
+    s.onerror = () => rej(new Error("文字認識のプログラムを読み込めませんでした（ネットワークをご確認ください）"));
+    document.head.appendChild(s);
+  });
+}
+async function ocrPrepImage(file) {
+  const url = URL.createObjectURL(file);
+  const img = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("画像を開けませんでした")); im.src = url; });
+  const s = Math.max(1, Math.min(3, 1500 / img.naturalWidth));
+  const c = document.createElement("canvas");
+  c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  URL.revokeObjectURL(url);
+  return c;
+}
+function ocrExtractLines(data) {
+  let L = data.lines;
+  if (!L || !L.length) { L = []; (data.blocks || []).forEach(b => (b.paragraphs || []).forEach(p => (p.lines || []).forEach(l => L.push(l)))); }
+  return L.filter(l => l.text && l.text.trim() && l.bbox).map(l => ({ text: l.text, x0: l.bbox.x0, y0: l.bbox.y0, x1: l.bbox.x1, y1: l.bbox.y1 }));
+}
+async function runOcr() {
+  const files = [...(document.getElementById("ocrFiles")?.files || [])];
+  if (!files.length) { setOcrMsg("スクリーンショットを選んでください", false); return; }
+  if (!ENERGY) { setOcrMsg("エナジーデータを読み込めていません。ページを再読み込みしてください", false); return; }
+  const btn = document.getElementById("ocrBtn");
+  btn.disabled = true;
+  ocrState = { recipes: {}, stock: {} };
+  const recNames = RECIPES.map(r => r.jp);
+  let worker = null;
+  try {
+    setOcrMsg("文字認識の準備をしています（初回は数MBの読み込みがあります）…");
+    await loadTesseract();
+    worker = await Tesseract.createWorker("jpn", 1, { logger: m => { if (m.status === "recognizing text") setOcrMsg(`読み取り中… ${Math.round(m.progress * 100)}%`); } });
+    await worker.setParameters({ tessedit_pageseg_mode: "11", preserve_interword_spaces: "1" });
+    for (let i = 0; i < files.length; i++) {
+      setOcrMsg(`${i + 1}/${files.length}枚目を読み取っています…`);
+      const canvas = await ocrPrepImage(files[i]);
+      const { data } = await worker.recognize(canvas);
+      const lines = ocrExtractLines(data);
+      Object.assign(ocrState.stock, parseStockLines(lines, canvas.width, canvas.height, ING_NAMES));
+      const rr = parseRecipeLines(lines, canvas.width, canvas.height, recNames);
+      for (const [k, v] of Object.entries(rr)) ocrState.recipes[recNames[k]] = v;
+    }
+    const ns = Object.keys(ocrState.stock).length, nr = Object.keys(ocrState.recipes).length;
+    setOcrMsg(ns + nr ? `読み取りました（レシピ${nr}件・食材${ns}件）。内容を確認して、反映してください` : "読み取れる項目が見つかりませんでした。画面全体が写っているか確認してください", ns + nr > 0);
+  } catch (e) {
+    console.warn(e);
+    setOcrMsg("読み取りに失敗しました：" + (e && e.message ? e.message : e), false);
+  } finally {
+    if (worker) { try { await worker.terminate(); } catch (e) { /* 何もしない */ } }
+    btn.disabled = false;
+    renderOcrPreview();
+  }
+}
+function importOcrText() {
+  const ta = document.getElementById("ocrText");
+  if (!ENERGY) { setOcrMsg("エナジーデータを読み込めていません", false); return; }
+  const recNames = RECIPES.map(r => r.jp);
+  const r = parseTextImport(ta?.value || "", ING_NAMES, recNames);
+  ocrState = { recipes: {}, stock: r.stock };
+  for (const [k, v] of Object.entries(r.recipes)) ocrState.recipes[recNames[k]] = v;
+  const ns = Object.keys(r.stock).length, nr = Object.keys(r.recipes).length;
+  setOcrMsg(ns + nr ? `読み込みました（レシピ${nr}件・食材${ns}件）${r.bad.length ? "／読めなかった行" + r.bad.length + "件" : ""}。内容を確認して、反映してください` : "読み込める行がありませんでした（「料理名 レベル」「食材名 個数」の形で、1行に1つ）", ns + nr > 0);
+  renderOcrPreview();
+}
+function renderOcrPreview() {
+  const box = document.getElementById("ocrPreview");
+  if (!box) return;
+  const rk = Object.keys(ocrState.recipes), sk = Object.keys(ocrState.stock).map(Number).sort((a, b) => a - b);
+  if (!rk.length && !sk.length) { box.innerHTML = ""; return; }
+  const row = (kind, key, label, val, max) => `<div class="pks-rlv-row"><span>${esc(label)}</span><input type="number" min="0" max="${max}" step="1" inputmode="numeric" data-ocr="${kind}" data-key="${esc(String(key))}" value="${val}"></div>`;
+  let h = `<hr class="pks-divider"><div class="pks-panel-title" style="font-size:12px;margin-bottom:6px;">読み取り結果（間違いは直せます）</div>`;
+  if (rk.length) h += `<div class="pks-rlv-genre">レシピレベル（${rk.length}件）</div>` + rk.map(n => row("r", n, n, ocrState.recipes[n], 70)).join("");
+  if (sk.length) h += `<div class="pks-rlv-genre">備蓄食材（${sk.length}件）</div>` + sk.map(k => row("s", k, ING_NAMES[k], ocrState.stock[k], 800)).join("");
+  h += `<label style="display:flex;align-items:center;gap:8px;margin:10px 0 0;font-size:12px;color:var(--pks-text);"><input type="checkbox" id="ocrZero" style="width:16px;height:16px;accent-color:var(--pks-purple);"> 読み取れなかった食材は0にする（備蓄を丸ごと入れ替えるとき）</label>
+    <button class="pks-btn-primary" type="button" onclick="applyOcr()" style="margin-top:10px;">この内容を反映する</button>`;
+  box.innerHTML = h;
+}
+function applyOcr() {
+  const inputs = [...document.querySelectorAll("#ocrPreview input[data-ocr]")];
+  let nr = 0, ns = 0;
+  const stockVals = {};
+  for (const el of inputs) {
+    if (el.value === "") continue;
+    const v = Math.max(0, Math.floor(Number(el.value)));
+    if (!Number.isFinite(v)) continue;
+    if (el.dataset.ocr === "r") { recipeLvMap[el.dataset.key] = clampLv(v); nr++; }
+    else { stockVals[el.dataset.key] = v; ns++; }
+  }
+  if (nr) {
+    recipeLvMode = "each";
+    const sel = document.getElementById("enRecipeMode"); if (sel) sel.value = "each";
+    document.getElementById("recipeLvBox")?.classList.remove("pks-hidden");
+    renderRecipeLvList(); persistRecipeLv();
+  }
+  if (ns) {
+    const sel = document.getElementById("enStockInput"); if (sel) sel.value = "manual";
+    const zero = document.getElementById("ocrZero")?.checked;
+    for (let k = 0; k < KN; k++) {
+      const el = document.getElementById("stk_" + k);
+      if (!el) continue;
+      if (stockVals[k] != null) el.value = stockVals[k]; else if (zero) el.value = 0;
+    }
+    onStockInputChange(); updateStockTotal();
+  }
+  saveCond();
+  const over = ns && stockManualSum() > STOCK_MAX;
+  setOcrMsg(`反映しました（レシピ${nr}件・食材${ns}件）` + (over ? `。備蓄の合計が${STOCK_MAX}個を超えています。確認してください` : ""), !over);
+}
+
 /* ===== 実行 ===== */
 let optRunning = false;
 function setOptMsg(t, ok) {
