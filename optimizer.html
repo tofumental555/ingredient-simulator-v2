@@ -472,21 +472,6 @@
 </div>
 
 <div class="pks-panel">
-  <div class="pks-panel-title">📷 スクリーンショットから入力</div>
-  <p class="pks-note">ゲームの料理（レシピ）一覧と、バッグの食材画面のスクリーンショットから、レシピレベルと備蓄食材を読み取って入力します。何枚でも、まとめて選べます。画像はこの端末の中で処理され、外部には送られません（初回だけ、文字認識のプログラムとデータ数MBをインターネットから読み込みます）。</p>
-  <input type="file" id="ocrFiles" accept="image/*" multiple style="width:100%;font-size:12px;color:var(--pks-text-dim);margin-bottom:6px;">
-  <button class="pks-btn-secondary" id="ocrBtn" type="button" onclick="runOcr()" style="margin-top:0">読み取る</button>
-  <div id="ocrMsg" class="pks-save-msg"></div>
-  <button class="pks-accordion-btn" type="button" onclick="toggleAccordion('ocrTextBox')"><span>文字で入力する（読み取りがうまくいかないとき）</span><span id="ocrTextBox_arrow">▼</span></button>
-  <div class="pks-accordion-body" id="ocrTextBox">
-    <p class="pks-note" style="margin-top:8px;">1行に1つ、「料理名 レベル」または「食材名 個数」の形で入れてください（例：みつあつめチョコワッフル 70／ふといながねぎ 21）。</p>
-    <textarea id="ocrText" rows="6" placeholder="みつあつめチョコワッフル 70&#10;ふといながねぎ 21"></textarea>
-    <button class="pks-btn-secondary" type="button" onclick="importOcrText()" style="margin-top:6px;">この文字を読み込む</button>
-  </div>
-  <div id="ocrPreview"></div>
-</div>
-
-<div class="pks-panel">
   <div class="pks-panel-title">⚡ フィールド・エナジー設定</div>
   <div id="energyLoadFail" class="pks-hidden pks-note">エナジーデータ（energy_data.json）を読み込めませんでした。ページを再読み込みしてください。</div>
   <div class="field">
@@ -684,11 +669,11 @@
 
 </div>
 
-<p class="pks-footnote">豆腐メンタルパパのポケモンスリープ攻略ツール<br><span id="verStamp">ver. 2026-11-30 エナジー最適化ツール v6.9</span></p>
+<p class="pks-footnote">豆腐メンタルパパのポケモンスリープ攻略ツール<br><span id="verStamp">ver. 2026-11-29 エナジー最適化ツール v6.8</span></p>
 </div>
 
 <script src="calc.js?v=1.0"></script>
-<script src="optimizer.js?v=6.9"></script>
+<script src="optimizer.js?v=6.8"></script>
 
 </body>
 </html>
