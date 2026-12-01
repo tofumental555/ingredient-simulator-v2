@@ -2584,11 +2584,30 @@ function ocrDetectRecipeCards(px, W, H) {
   const tags = ocrBlobs(px, W, H, (r, g, b) => Math.abs(r - 254) < 9 && Math.abs(g - 187) < 16 && Math.abs(b - 68) < 26)
     .filter(t => { const w = t.x1 - t.x0, h = t.y1 - t.y0; return w >= 50 * s && w <= 110 * s && h >= 20 * s && h <= 44 * s && t.x0 < 0.4 * W && t.area > 0.45 * w * h; })
     .sort((a, b) => a.y0 - b.y0);
-  return tags.map(t => ({
-    lv: { x0: t.x0, y0: t.y0, x1: t.x1, y1: t.y1 },
-    name: { x0: Math.round(t.x1 + 18 * s), y0: Math.round(t.y0 + 14 * s), x1: Math.round(0.73 * W), y1: Math.round(t.y0 + 86 * s) },
-    energy: { x0: Math.round(0.742 * W + 33 * s), y0: Math.round(t.y0 + 2 * s), x1: Math.round(0.896 * W), y1: Math.round(t.y0 + 38 * s) }
-  }));
+  return tags.map(t => {
+    // エナジーのタグ：左の炎マークの右端から、数字を読む（桁数が多いと、数字が炎のすぐ近くから始まるため、固定の位置では1桁目が欠ける）
+    const ex0 = Math.round(0.73 * W), ex1 = Math.round(0.896 * W), ey0 = Math.round(t.y0 + 2 * s), ey1 = Math.round(t.y0 + 38 * s);
+    const cols = [];
+    for (let x = ex0; x < ex1; x++) {
+      let hit = false;
+      for (let y = ey0; y < ey1 && !hit; y++) { const o = (y * W + x) * 4; if (Math.min(px[o], px[o + 1], px[o + 2]) > 215) hit = true; }
+      cols.push(hit);
+    }
+    const runs = []; let st = -1, last = -10;
+    for (let i = 0; i < cols.length; i++) {
+      if (!cols[i]) continue;
+      if (st < 0) st = i; else if (i - last > 3) { runs.push([st, last]); st = i; }
+      last = i;
+    }
+    if (st >= 0) runs.push([st, last]);
+    const flame = runs.find(r => r[0] + ex0 >= ex0 + 8 * s);   // 左端のタグの縁を飛ばして、最初の白いかたまり＝炎
+    const dx0 = flame ? ex0 + flame[1] + Math.round(3 * s) : Math.round(0.742 * W + 33 * s);
+    return {
+      lv: { x0: t.x0, y0: t.y0, x1: t.x1, y1: t.y1 },
+      name: { x0: Math.round(t.x1 + 18 * s), y0: Math.round(t.y0 + 14 * s), x1: Math.round(0.73 * W), y1: Math.round(t.y0 + 86 * s) },
+      energy: { x0: dx0, y0: ey0, x1: ex1, y1: ey1 }
+    };
+  });
 }
 // 食材のマス：薄い黄色の丸を手がかりに、個数（丸の右下）と名前（丸の下）の位置を決める
 function ocrDetectBagCells(px, W, H) {
@@ -2609,6 +2628,17 @@ function ocrDetectBagCells(px, W, H) {
 // 料理は、エナジー（レベルとレシピで決まる）から特定する。名前の読み取りと、Lvの読み取りは、補助に使う
 function ocrExpectedEnergy(r, lv) { return r.lv0 + Math.round(r.lv0 * ENERGY.recipeLevelBonusPercent[lv - 1] / 100); }
 function ocrIdentifyRecipe(rec, recNames, energy, nameText, lvNum) {
+  const first = ocrIdentifyRecipe1(rec, recNames, energy, nameText, lvNum);
+  if (first || !(energy >= 1000)) return first;
+  const str = String(energy);
+  for (const e2 of [parseInt(str.slice(1), 10), parseInt(str.slice(0, -1), 10)]) {   // 先頭／末尾の余計な1桁を取って試す
+    if (!(e2 >= 300)) continue;
+    const r = ocrIdentifyRecipe1(rec, recNames, e2, nameText, lvNum);
+    if (r) { r.how += "（数字の端を除いて判定）"; return r; }
+  }
+  return null;
+}
+function ocrIdentifyRecipe1(rec, recNames, energy, nameText, lvNum) {
   const nb = nameText ? ocrBestMatch(nameText, recNames) : null;
   const lvOf = (r, tol) => {   // その料理で、エナジーに合うレベル
     if (!(energy >= 300)) return null;
@@ -2813,6 +2843,36 @@ function applyOcr() {
   saveCond();
   const over = ns && stockManualSum() > STOCK_MAX;
   setOcrMsg(`反映しました（レシピ${nr}件・食材${ns}件）` + (over ? `。備蓄の合計が${STOCK_MAX}個を超えています。確認してください` : ""), !over);
+}
+
+/* --- 読み込んだ情報の削除（誤操作を防ぐため、2回押すと実行）--- */
+const ocrPending = {};
+function ocrAsk(id, fn) {
+  const b = document.getElementById(id);
+  if (!b) return;
+  if (ocrPending[id]) { clearTimeout(ocrPending[id]); ocrPending[id] = null; b.textContent = b.dataset.label; fn(); return; }
+  if (!b.dataset.label) b.dataset.label = b.textContent;
+  b.textContent = "もう一度押すと消します";
+  ocrPending[id] = setTimeout(() => { ocrPending[id] = null; b.textContent = b.dataset.label; }, 4000);
+}
+function clearRecipeLevels() {
+  recipeLvMap = {};
+  recipeLvMode = "uniform";
+  const sel = document.getElementById("enRecipeMode"); if (sel) sel.value = "uniform";
+  document.getElementById("recipeLvBox")?.classList.add("pks-hidden");
+  renderRecipeLvList(); persistRecipeLv();
+  setOcrMsg("レシピレベルの個別設定を消しました（上の一律のレベルに戻りました）");
+}
+function clearStockValues() {
+  for (let k = 0; k < KN; k++) { const el = document.getElementById("stk_" + k); if (el) el.value = 0; }
+  updateStockTotal(); saveCond();
+  setOcrMsg("備蓄食材の入力を、すべて0に戻しました");
+}
+function clearOcrResult() {
+  ocrState = { recipes: {}, stock: {}, debug: [] };
+  renderOcrPreview();
+  const f = document.getElementById("ocrFiles"); if (f) f.value = "";
+  setOcrMsg("");
 }
 
 /* ===== 実行 ===== */
