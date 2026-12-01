@@ -1,5 +1,5 @@
 if (typeof PKS === "undefined") {
-document.body.insertAdjacentHTML("afterbegin", '<div style="position:relative;z-index:50;max-width:520px;margin:0 auto 14px;padding:10px 12px;border-radius:10px;border:1.5px solid  rgba(255,126,126,0.6);background:rgba(255,126,126,0.12);color:#ffb3b3;font-size:12px;line-height:1.7;">calc.js を読み込めませんでした。calc.js が、このページと同じ場所にあるか確認してください。</div>');
+document.body.insertAdjacentHTML("afterbegin", '<div style="position:relative;z-index:50;max-width:520px;margin:0 auto 14px;padding:10px 12px;border-radius:10px;border:1.5px solid rgba(255,126,126,0.6);background:rgba(255,126,126,0.12);color:#ffb3b3;font-size:12px;line-height:1.7;">calc.js を読み込めませんでした。calc.js が、このページと同じ場所にあるか確認してください。</div>');
   throw new Error("calc.js not loaded");
 }
 /* ===== 定数 ===== */
@@ -2026,6 +2026,140 @@ function renderRecipeLvList() {
   }).join("");
 }
 
+/* ===== レシピレベルのバックアップ（書き出し・読み込み）===== */
+// 画面のHTMLを書き換えなくていいように、バックアップ用のボタン類はここで自動的に差し込む
+function ensureRecipeBackupUI() {
+  if (document.getElementById("recipeBkBox")) return;
+  const anchor = document.getElementById("recipeLvBox")
+    || document.getElementById("enRecipeMode")?.closest(".field");
+  if (!anchor) return;
+  const box = document.createElement("div");
+  box.id = "recipeBkBox";
+  box.className = "field";
+  box.style.marginTop = "10px";
+  box.innerHTML = `
+    <label>レシピレベルのバックアップ</label>
+    <div class="pks-row2">
+      <button class="pks-btn-secondary" type="button" onclick="recipeLvExportDownload()" style="margin-top:0">ファイルに書き出す</button>
+      <button class="pks-btn-secondary" type="button" onclick="recipeLvExportCopy()" style="margin-top:0">JSONをコピーする</button>
+    </div>
+    <textarea id="recipeLvExportText" class="pks-hidden" rows="5" readonly style="width:100%;margin-top:6px;"></textarea>
+    <label style="margin-top:10px;">読み込み（現在のレシピレベルは上書きされます）</label>
+    <input type="file" accept=".json,application/json" onchange="recipeLvImportFile(this)">
+    <textarea id="recipeLvImportText" rows="3" placeholder="JSONを貼り付け" style="width:100%;margin-top:6px;"></textarea>
+    <button class="pks-btn-secondary" type="button" onclick="recipeLvImportTextarea()">貼り付けたJSONを読み込む</button>
+    <div class="pks-save-msg" id="recipeBkMsg"></div>`;
+  anchor.insertAdjacentElement("afterend", box);
+}
+
+function buildRecipeLvJSON() {
+  return JSON.stringify({
+    app: "pokesleep-energy-optimizer",
+    type: "recipe-levels",
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    mode: recipeLvMode,
+    uniform: uniformLv(),
+    map: recipeLvMap
+  }, null, 2);
+}
+
+function recipeLvExportDownload() {
+  try {
+    const blob = new Blob([buildRecipeLvJSON()], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const ymd = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    a.href = url;
+    a.download = `pokesleep_recipe_levels_${ymd}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showMsg("recipeBkMsg", "ファイルを書き出しました。保存されない場合は「JSONをコピーする」をお試しください", true, 7000);
+  } catch (e) {
+    console.warn(e);
+    showMsg("recipeBkMsg", "ファイルの書き出しに失敗しました。「JSONをコピーする」をお試しください", false, 7000);
+  }
+}
+
+async function recipeLvExportCopy() {
+  const json = buildRecipeLvJSON();
+  const ta = document.getElementById("recipeLvExportText");
+  try {
+    await navigator.clipboard.writeText(json);
+    showMsg("recipeBkMsg", "JSONをコピーしました。メモ帳などに貼り付けて保管してください", true, 7000);
+  } catch (e) {
+    // クリップボードが使えない環境用：テキストを表示して手動コピー
+    if (ta) {
+      ta.value = json;
+      ta.classList.remove("pks-hidden");
+      ta.focus();
+      ta.select();
+    }
+    showMsg("recipeBkMsg", "自動コピーできませんでした。下のテキストを全選択してコピーしてください", false, 9000);
+  }
+}
+
+function recipeLvImportText(text) {
+  let o;
+  try { o = JSON.parse(text); }
+  catch (e) { showMsg("recipeBkMsg", "JSONとして読み込めませんでした。内容をご確認ください", false, 7000); return false; }
+  if (!o || typeof o !== "object" || Array.isArray(o) || (o.map == null && o.uniform == null)) {
+    showMsg("recipeBkMsg", "対応していない形式のデータです", false, 7000);
+    return false;
+  }
+  // レシピ名がデータにあるものだけ取り込む
+  const known = new Set(RECIPES.map(r => r.jp));
+  const map = {};
+  let added = 0, unknown = 0;
+  if (o.map && typeof o.map === "object") {
+    for (const [k, v] of Object.entries(o.map)) {
+      if (!known.has(k)) { unknown++; continue; }
+      map[k] = clampLv(v);
+      added++;
+    }
+  }
+  recipeLvMap = map;
+  recipeLvMode = o.mode === "each" ? "each" : "uniform";
+  if (o.uniform != null) {
+    const el = document.getElementById("enRecipeLv");
+    if (el) el.value = clampLv(o.uniform);
+  }
+  const sel = document.getElementById("enRecipeMode");
+  if (sel) sel.value = recipeLvMode;
+  document.getElementById("recipeLvBox")?.classList.toggle("pks-hidden", recipeLvMode !== "each");
+  renderRecipeLvList();
+  persistRecipeLv();
+  saveCond();
+
+  const parts = [`レシピ${added}件のレベルを読み込みました`];
+  if (unknown) parts.push(`データにないレシピ${unknown}件はスキップ`);
+  showMsg("recipeBkMsg", parts.join("／"), true, 9000);
+  return true;
+}
+
+function recipeLvImportFile(input) {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  if (f.size > 1024 * 1024) {
+    showMsg("recipeBkMsg", "ファイルが大きすぎます（1MBまで）", false);
+    input.value = "";
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => { recipeLvImportText(String(reader.result)); input.value = ""; };
+  reader.onerror = () => { showMsg("recipeBkMsg", "ファイルを読み込めませんでした", false); input.value = ""; };
+  reader.readAsText(f);
+}
+
+function recipeLvImportTextarea() {
+  const ta = document.getElementById("recipeLvImportText");
+  const text = (ta?.value || "").trim();
+  if (!text) { showMsg("recipeBkMsg", "JSONを貼り付けてください", false); return; }
+  if (recipeLvImportText(text) && ta) ta.value = "";
+}
+
 /* ===== 設定の読み取り ===== */
 function getSettings() {
   const num = (id, def) => {
@@ -2103,6 +2237,7 @@ function renderEnergySettings() {
   renderEventList();
   loadRecipeLv();
   renderRecipeLvList();
+  ensureRecipeBackupUI();   // レシピレベルのバックアップ用ボタンを差し込む
   renderStockInputs();
   loadCond();
 }
