@@ -2584,7 +2584,16 @@ function ocrDetectRecipeCards(px, W, H) {
   const tags = ocrBlobs(px, W, H, (r, g, b) => Math.abs(r - 254) < 9 && Math.abs(g - 187) < 16 && Math.abs(b - 68) < 26)
     .filter(t => { const w = t.x1 - t.x0, h = t.y1 - t.y0; return w >= 50 * s && w <= 110 * s && h >= 20 * s && h <= 44 * s && t.x0 < 0.4 * W && t.area > 0.45 * w * h; })
     .sort((a, b) => a.y0 - b.y0);
-  return tags.map(t => {
+  // 画面の端で切れているカード（下の縁が見えない）は、名前もエナジーも欠けているので、読まない
+  const complete = tags.filter(t => {
+    const x = Math.round(0.53 * W);
+    for (let y = Math.round(t.y0 + 120 * s); y <= Math.round(t.y0 + 146 * s) && y < H; y++) {
+      const o = (y * W + x) * 4;
+      if (px[o] > 225 && px[o + 1] >= 150 && px[o + 1] <= 205 && px[o + 2] < 95) return true;
+    }
+    return false;
+  });
+  return complete.map(t => {
     // エナジーのタグ：左の炎マークの右端から、数字を読む（桁数が多いと、数字が炎のすぐ近くから始まるため、固定の位置では1桁目が欠ける）
     const ex0 = Math.round(0.73 * W), ex1 = Math.round(0.896 * W), ey0 = Math.round(t.y0 + 2 * s), ey1 = Math.round(t.y0 + 38 * s);
     const cols = [];
@@ -2625,23 +2634,15 @@ function ocrDetectBagCells(px, W, H) {
   });
 }
 
-// 料理は、エナジー（レベルとレシピで決まる）から特定する。名前の読み取りと、Lvの読み取りは、補助に使う
+// 料理は、エナジー（レベルとレシピで決まる）から特定する。名前の読み取りと、Lvの読み取りは、補助に使う。
+// 1桁くらい読み間違えても、レベルが分かっていれば、いちばん近い（料理, レベル）を探せる
 function ocrExpectedEnergy(r, lv) { return r.lv0 + Math.round(r.lv0 * ENERGY.recipeLevelBonusPercent[lv - 1] / 100); }
 function ocrIdentifyRecipe(rec, recNames, energy, nameText, lvNum) {
-  const first = ocrIdentifyRecipe1(rec, recNames, energy, nameText, lvNum);
-  if (first || !(energy >= 1000)) return first;
-  const str = String(energy);
-  for (const e2 of [parseInt(str.slice(1), 10), parseInt(str.slice(0, -1), 10)]) {   // 先頭／末尾の余計な1桁を取って試す
-    if (!(e2 >= 300)) continue;
-    const r = ocrIdentifyRecipe1(rec, recNames, e2, nameText, lvNum);
-    if (r) { r.how += "（数字の端を除いて判定）"; return r; }
-  }
-  return null;
-}
-function ocrIdentifyRecipe1(rec, recNames, energy, nameText, lvNum) {
-  const nb = nameText ? ocrBestMatch(nameText, recNames) : null;
-  const lvOf = (r, tol) => {   // その料理で、エナジーに合うレベル
-    if (!(energy >= 300)) return null;
+  const nbRaw = nameText ? ocrBestMatch(nameText, recNames) : null;
+  const nb = nbRaw && nbRaw.score >= 0.8 ? nbRaw : null;            // 名前は、かなり似ているときだけ信用する
+  const hasE = energy >= 300, es = String(energy);
+  const lvOk = lvNum >= 1 && lvNum <= 70;
+  const exact = (r, tol) => {                                       // その料理で、エナジーが合うレベル
     let best = null;
     for (let lv = 1; lv <= 70; lv++) {
       const d = Math.abs(ocrExpectedEnergy(rec[r], lv) - energy);
@@ -2649,24 +2650,43 @@ function ocrIdentifyRecipe1(rec, recNames, energy, nameText, lvNum) {
     }
     return best ? best.lv : null;
   };
-  if (nb) {                                   // 名前が読めた：その料理で、エナジーに合うレベルを探す
-    const lv = lvOf(nb.i, 1);
-    if (lv) return { r: nb.i, lv, how: "名前＋エナジー" };
-  }
-  if (energy >= 300) {                        // 名前が読めない：エナジーに合う（料理, レベル）を探す
+  if (hasE) {
+    if (nb) { const lv = exact(nb.i, 1); if (lv) return { r: nb.i, lv, how: "名前＋エナジー", sure: true }; }
     let cands = [];
-    for (const tol of [0, 1]) {   // まず、ぴったり合うものだけ。なければ、1ずれまで許す
-      for (let r = 0; r < rec.length; r++) { const lv = lvOf(r, tol); if (lv) cands.push({ r, lv }); }
+    for (const tol of [0, 1]) {                                     // まず、ぴったり。なければ1ずれまで
+      for (let r = 0; r < rec.length; r++) { const lv = exact(r, tol); if (lv) cands.push({ r, lv }); }
       if (cands.length) break;
     }
-    const byLv = lvNum ? cands.filter(c => c.lv === lvNum) : [];
-    const pick = byLv.length ? byLv : cands;
-    const kinds = new Set(pick.map(c => c.r));
-    if (kinds.size === 1) return { r: pick[0].r, lv: pick[0].lv, how: "エナジー" };
-    if (nb && pick.some(c => c.r === nb.i)) return { r: nb.i, lv: pick.find(c => c.r === nb.i).lv, how: "エナジー＋名前" };
+    if (cands.length) {
+      const byLv = lvOk ? cands.filter(c => c.lv === lvNum) : [];
+      const pick = byLv.length ? byLv : cands;
+      if (new Set(pick.map(c => c.r)).size === 1) return { r: pick[0].r, lv: pick[0].lv, how: "エナジー", sure: true };
+      if (nb && pick.some(c => c.r === nb.i)) return { r: nb.i, lv: pick.find(c => c.r === nb.i).lv, how: "エナジー＋名前", sure: true };
+    }
+    // 数字を1桁読み間違えていても、レベルが分かっていれば探せる
+    if (lvOk && es.length >= 3) {
+      const near = [];
+      for (let r = 0; r < rec.length; r++) {
+        const d = ocrLev(String(ocrExpectedEnergy(rec[r], lvNum)), es);
+        if (d <= 1) near.push({ r, d });
+      }
+      near.sort((a, b) => a.d - b.d);
+      if (near.length === 1 || (near.length > 1 && near[0].d < near[1].d)) return { r: near[0].r, lv: lvNum, how: "エナジー（1桁の読み違いを補正）", sure: false };
+      if (nb && near.some(c => c.r === nb.i)) return { r: nb.i, lv: lvNum, how: "名前＋エナジー（補正）", sure: false };
+    }
   }
-  if (nb && lvNum >= 1 && lvNum <= 70) return { r: nb.i, lv: lvNum, how: "名前＋Lv" };
+  if (nb && lvOk && !hasE) return { r: nb.i, lv: lvNum, how: "名前＋Lv", sure: false };   // エナジーが読めなかったときだけ
   return null;
+}
+// 特定できなかったカードの、おすすめの料理（レベルが分かっていて、エナジーが5%以内で近いもの）
+function ocrSuggest(rec, energy, lvNum) {
+  if (!(energy >= 300) || !(lvNum >= 1 && lvNum <= 70)) return -1;
+  let best = -1, bd = Infinity;
+  for (let r = 0; r < rec.length; r++) {
+    const d = Math.abs(ocrExpectedEnergy(rec[r], lvNum) - energy) / energy;
+    if (d < bd) { bd = d; best = r; }
+  }
+  return bd <= 0.05 ? best : -1;
 }
 
 /* --- 切り出し・文字認識 --- */
@@ -2702,7 +2722,7 @@ async function ocrLoadPixels(file) {
 }
 
 /* --- 画面 --- */
-let ocrState = { recipes: {}, stock: {}, debug: [] };
+let ocrState = { recipes: {}, stock: {}, debug: [], unknown: [] };
 function setOcrMsg(t, ok = true) { const el = document.getElementById("ocrMsg"); if (el) { el.textContent = t; el.style.color = ok ? "var(--pks-green)" : "var(--pks-red)"; } }
 function loadTesseract() {
   if (window.Tesseract) return Promise.resolve();
@@ -2719,7 +2739,7 @@ async function runOcr() {
   if (!ENERGY) { setOcrMsg("エナジーデータを読み込めていません。ページを再読み込みしてください", false); return; }
   const btn = document.getElementById("ocrBtn");
   btn.disabled = true;
-  ocrState = { recipes: {}, stock: {}, debug: [] };
+  ocrState = { recipes: {}, stock: {}, debug: [], unknown: [] };
   const recNames = RECIPES.map(r => r.jp);
   let wEng = null, wJpn = null;
   try {
@@ -2745,8 +2765,12 @@ async function runOcr() {
         const lvM = lvT.replace(/[^0-9]/g, ""), lvNum = lvM.length >= 1 && lvM.length <= 2 ? parseInt(lvM, 10) : 0;
         const energy = parseInt(enT.replace(/[^0-9]/g, ""), 10) || 0;
         const hit = ocrIdentifyRecipe(RECIPES, recNames, energy, nmT, lvNum);
-        ocrState.debug.push(`料理：Lv「${lvT}」 名前「${nmT}」 エナジー「${enT}」 → ${hit ? recNames[hit.r] + " Lv" + hit.lv + "（" + hit.how + "）" : "特定できず"}`);
-        if (hit) { ocrState.recipes[recNames[hit.r]] = hit.lv; found++; } else unknown++;
+        ocrState.debug.push(`料理：Lv「${lvT}」 名前「${nmT}」 エナジー「${enT}」 → ${hit ? recNames[hit.r] + " Lv" + hit.lv + "（" + hit.how + (hit.sure ? "" : "・要確認") + "）" : "特定できず"}`);
+        if (hit && hit.sure) { ocrState.recipes[recNames[hit.r]] = hit.lv; found++; }
+        else {   // 確実でないものは、おすすめを選んだ状態で、確認してもらう
+          unknown++;
+          ocrState.unknown.push({ lv: hit ? hit.lv : lvNum, energy, sugg: hit ? hit.r : ocrSuggest(RECIPES, energy, lvNum) });
+        }
       }
       for (let k = 0; k < cells.length; k++) {
         const c = cells[k];
@@ -2758,7 +2782,7 @@ async function runOcr() {
         if (b && Number.isFinite(n)) { ocrState.stock[b.i] = n; found++; } else unknown++;
       }
     }
-    setOcrMsg(found ? `読み取りました（${found}件）${unknown ? "／特定できなかった項目" + unknown + "件" : ""}。内容を確認して、反映してください` : "読み取れる項目が見つかりませんでした。画面全体が写っているか確認してください", found > 0);
+    setOcrMsg(found ? `読み取りました（${found}件）${unknown ? "／確認が必要な項目" + unknown + "件" : ""}。内容を確認して、反映してください` : "読み取れる項目が見つかりませんでした。画面全体が写っているか確認してください", found > 0);
   } catch (e) {
     console.warn(e);
     setOcrMsg("読み取りに失敗しました：" + (e && e.message ? e.message : e), false);
@@ -2800,13 +2824,19 @@ function renderOcrPreview() {
   const box = document.getElementById("ocrPreview");
   if (!box) return;
   const rk = Object.keys(ocrState.recipes), sk = Object.keys(ocrState.stock).map(Number).sort((a, b) => a - b);
-  if (!rk.length && !sk.length) {
+  const unk = ocrState.unknown || [];
+  if (!rk.length && !sk.length && !unk.length) {
     box.innerHTML = ocrState.debug && ocrState.debug.length ? `<hr class="pks-divider"><div class="pks-note" style="word-break:break-all;">読み取った文字（確認用）<br>${ocrState.debug.map(esc).join("<br>")}</div>` : "";
     return;
   }
   const row = (kind, key, label, val, max) => `<div class="pks-rlv-row"><span>${esc(label)}</span><input type="number" min="0" max="${max}" step="1" inputmode="numeric" data-ocr="${kind}" data-key="${esc(String(key))}" value="${val}"></div>`;
   let h = `<hr class="pks-divider"><div class="pks-panel-title" style="font-size:12px;margin-bottom:6px;">読み取り結果（間違いは直せます）</div>`;
   if (rk.length) h += `<div class="pks-rlv-genre">レシピレベル（${rk.length}件）</div>` + rk.map(n => row("r", n, n, ocrState.recipes[n], 70)).join("");
+  if (unk.length) {
+    const opts = sel => `<option value="">（料理を選ぶ）</option>` + RECIPES.map((r, i) => `<option value="${i}"${i === sel ? " selected" : ""}>${esc(r.label)}</option>`).join("");
+    h += `<div class="pks-rlv-genre" style="color:var(--pks-red);">確認が必要なカード（${unk.length}件）：料理とレベルを確認してください</div>` +
+      unk.map((u, i) => `<div class="pks-ev-row"><div class="pks-note" style="margin:0;">読み取った値：Lv${u.lv || "？"}・エナジー${u.energy ? u.energy.toLocaleString("ja-JP") : "？"}${u.sugg >= 0 ? "（近い料理を選んであります）" : ""}</div><div class="pks-sw"><select data-un="${i}">${opts(u.sugg)}</select></div><div class="pks-ev-val"><input type="number" min="1" max="70" step="1" inputmode="numeric" data-unlv="${i}" value="${u.lv || ""}" placeholder="レベル"></div></div>`).join("");
+  }
   if (sk.length) h += `<div class="pks-rlv-genre">備蓄食材（${sk.length}件）</div>` + sk.map(k => row("s", k, ING_NAMES[k], ocrState.stock[k], 800)).join("");
   h += `<label style="display:flex;align-items:center;gap:8px;margin:10px 0 0;font-size:12px;color:var(--pks-text);"><input type="checkbox" id="ocrZero" style="width:16px;height:16px;accent-color:var(--pks-purple);"> 読み取れなかった食材は0にする（備蓄を丸ごと入れ替えるとき）</label>
     <button class="pks-btn-primary" type="button" onclick="applyOcr()" style="margin-top:10px;">この内容を反映する</button>`;
@@ -2823,6 +2853,13 @@ function applyOcr() {
     if (!Number.isFinite(v)) continue;
     if (el.dataset.ocr === "r") { recipeLvMap[el.dataset.key] = clampLv(v); nr++; }
     else { stockVals[el.dataset.key] = v; ns++; }
+  }
+  for (const sel of document.querySelectorAll("#ocrPreview select[data-un]")) {   // 特定できなかったカードを、手で選んだ分
+    if (sel.value === "") continue;
+    const lvEl = document.querySelector(`#ocrPreview input[data-unlv="${sel.dataset.un}"]`);
+    const lv = Math.floor(Number(lvEl?.value));
+    if (!(lv >= 1 && lv <= 70)) continue;
+    recipeLvMap[RECIPES[Number(sel.value)].jp] = clampLv(lv); nr++;
   }
   if (nr) {
     recipeLvMode = "each";
@@ -2869,7 +2906,7 @@ function clearStockValues() {
   setOcrMsg("備蓄食材の入力を、すべて0に戻しました");
 }
 function clearOcrResult() {
-  ocrState = { recipes: {}, stock: {}, debug: [] };
+  ocrState = { recipes: {}, stock: {}, debug: [], unknown: [] };
   renderOcrPreview();
   const f = document.getElementById("ocrFiles"); if (f) f.value = "";
   setOcrMsg("");
