@@ -369,7 +369,8 @@ function prepCandidate(saved, set) {
     P0 = { kind: kind0, val: 0, ingSel: null, heal2: 0, bbOwn: 0, bbOther: 0, bbGreat: 1, grp: null, approx: false, helps: 0, helpsL: 0, latiosName: null, extra: 0, firstIng: -1, great: 0, boostType: "", boostRow: null };
   }
   const { kind, val, ingSel, heal2, bbOwn, bbOther, bbGreat, grp, approx, helps, helpsL, latiosName, extra, firstIng, great, boostType, boostRow } = P0;
-  const capNight = (pokemon.category === "スキル") ? 2 : 1;
+  // 睡眠中にストックできるスキル発動の上限：スキルとくい・オールは最大2回、そのほかは最大1回
+  const capNight = (pokemon.category === "スキル" || pokemon.category === "オール" || pokemon.category === "All") ? 2 : 1;
 
   const bBase = berryBaseOf(pokemon.type);
   const perBerry = bBase > 0 ? berryEnergyEach(bBase, level, set.field, m.favMult) : 0;
@@ -1003,6 +1004,83 @@ function evaluatePlan(sched, C, set, R) {
   return { total: sim.berryE + sim.skillE + dish.value, sim, gs, caps, dish };
 }
 
+/* ---------- 軽量な時系列評価（編成探索の後半で使う）---------- */
+// 「その食事の時点までに集まった食材＋備蓄」で作れる献立を、LPや焼きなましを使わずに手早く作って評価する。
+// ①欲張り法（時間順に、エナジーの高い料理から、備蓄で足りる範囲で選ぶ）か、直前の評価で使った献立のうち良いほうを出発点にする
+// ②1食の差し替えと、2食の入れ替えを、数回だけ試す
+let LITE_WARM = null;   // 直前の評価で使った献立（隣り合う編成は似ているので、出発点に使う）
+function litePlan(T) {
+  const R = T.R, nR = R.length;
+  const ord = Array.from({ length: nR }, (_, j) => j).sort((a, b) => T.Edish[b] - T.Edish[a]);
+  const obj = P => { const r = tlEval(P, T); return r.total - T.pen * Math.max(0, r.S - T.stockN - 1e-7); };
+  const capOk = (j, m) => j < 0 || (j < nR && R[j].count <= T.cap[m]);
+  // 出発点①：欲張り法
+  const G = new Array(21).fill(-1);
+  const cum = new Float64Array(KN), def = new Float64Array(KN);
+  for (let m = 0; m < 21; m++) {
+    const o = m * KN;
+    for (const j of ord) {
+      if (R[j].count > T.cap[m]) continue;
+      const nd = R[j].need;
+      let S = 0;
+      for (let k = 0; k < KN; k++) S += Math.max(def[k], cum[k] + nd[k] - T.cumSup[o + k]);
+      if (S <= T.stockN + 1e-7) { G[m] = j; break; }
+    }
+    if (G[m] >= 0) {
+      const nd = R[G[m]].need;
+      for (let k = 0; k < KN; k++) { cum[k] += nd[k]; const d = cum[k] - T.cumSup[o + k]; if (d > def[k]) def[k] = d; }
+    }
+  }
+  let P = G, v = obj(G);
+  // 出発点②：直前の献立
+  if (LITE_WARM && LITE_WARM.length === 21) {
+    const W = LITE_WARM.map((j, m) => capOk(j, m) ? j : -1);
+    const vw = obj(W);
+    if (vw > v) { P = W; v = vw; }
+  }
+  // 差し替えの候補は、エナジーの高い上位の料理と「作らない」に絞る
+  const topK = [];
+  for (let m = 0; m < 21; m++) {
+    const l = [-1];
+    for (const j of ord) { if (R[j].count <= T.cap[m]) { l.push(j); if (l.length >= 7) break; } }
+    topK.push(l);
+  }
+  for (let pass = 0; pass < 2; pass++) {
+    let improved = false;
+    for (let m = 0; m < 21; m++) {
+      const old = P[m];
+      let bj = old, bv = v;
+      for (const j of topK[m]) {
+        if (j === old) continue;
+        P[m] = j;
+        const x = obj(P);
+        if (x > bv + 1e-6) { bv = x; bj = j; }
+      }
+      P[m] = bj;
+      if (bj !== old) { v = bv; improved = true; }
+    }
+    for (let a = 0; a < 21; a++) for (let b = a + 1; b < 21; b++) {
+      const ja = P[a], jb = P[b];
+      if (ja === jb || !capOk(jb, a) || !capOk(ja, b)) continue;
+      P[a] = jb; P[b] = ja;
+      const x = obj(P);
+      if (x > v + 1e-6) { v = x; improved = true; } else { P[a] = ja; P[b] = jb; }
+    }
+    if (!improved) break;
+  }
+  LITE_WARM = P.slice();
+  return P;
+}
+function evaluateLite(sched, C, set, R) {
+  const sim = simulate(sched, C, set, false);
+  const gs = expectedGreatSuccess(sim.acc);
+  const caps = mealCapacities(sim.accPot, set);
+  const T = buildTimeline(sim, gs, caps, set, R);
+  const P = litePlan(T);
+  const r = tlEval(P, T);
+  return { total: sim.berryE + sim.skillE + r.total };
+}
+
 /* ---------- 編成の探索（焼きなまし法）---------- */
 function makeRng(seed) {
   let s = seed >>> 0;
@@ -1043,6 +1121,8 @@ function changeCount(sched) {
   return c;
 }
 const SWAP_PENALTY = 0.0003;   // 入れ替え1回あたり、合計エナジーの0.03%
+const LITE_FRAC = 0.25;        // 時間帯ごとの入れ替え探索のうち、最後のこの割合を「軽量な時系列評価」で行う（0で従来どおり）
+const ELITE_N = 5;             // 後半の探索で見つけた上位の編成を、この数だけ覚えておき、最後に厳しい評価で比べ直す
 
 function createSearch(C, set, R, opts) {
   const n = C.length, size = Math.max(1, Math.min(set.teamSize || TEAM_SIZE, n)), rnd = makeRng(opts.seed || 20261110);
@@ -1051,19 +1131,41 @@ function createSearch(C, set, R, opts) {
   const init = opts.init ? opts.init.slice() : idx.slice(0, size);
   let cur = Array.from({ length: 21 }, () => init.slice());
   let curEv = evaluatePlan(cur, C, set, R);
+  const lateFrac = opts.lateFrac || 0;
   const score = (ev, sc) => ev.total * (1 - SWAP_PENALTY * changeCount(sc));
   const search = { phase: 1, iter: 0, cur, curEv, best: cur, bestEv: curEv, baseline: null, baselineSched: null, done: false,
-                   p1: opts.phase1Iters, p2: opts.phase2Iters, evals: 1, curScore: score(curEv, cur), bestScore: score(curEv, cur) };
+                   p1: opts.phase1Iters, p2: opts.phase2Iters, evals: 1, curScore: score(curEv, cur), bestScore: score(curEv, cur),
+                   lite: false, elite: [] };
+  // 後半の探索で見つけた上位の編成を覚えておく（重複なし）
+  search.pushElite = function (sc, s) {
+    const el = this.elite;
+    if (el.length >= ELITE_N && s <= el[el.length - 1].s) return;
+    const key = JSON.stringify(sc);
+    if (el.some(e => e.key === key)) return;
+    el.push({ sc, s, key });
+    el.sort((a, b) => b.s - a.s);
+    if (el.length > ELITE_N) el.length = ELITE_N;
+  };
   search.step = function (count) {
     for (let k = 0; k < count && !this.done; k++) {
       const total = this.phase === 1 ? this.p1 : this.p2;
+      // 時間帯ごとの入れ替え探索の後半は、軽量な時系列評価に切り替える（それまでの最良の編成から続ける）
+      if (this.phase === 2 && !this.lite && lateFrac > 0 && n > size && this.iter >= Math.floor(total * (1 - lateFrac))) {
+        this.lite = true;
+        this.cur = this.best;
+        this.curEv = evaluateLite(this.cur, C, set, R);
+        this.curScore = score(this.curEv, this.cur);
+        this.best = this.cur; this.bestEv = this.curEv; this.bestScore = this.curScore;
+        this.pushElite(this.cur, this.curScore);
+      }
       const prog = this.iter / Math.max(1, total);
       const T = Math.max(1e-9, this.curEv.total * (0.02 * Math.pow(0.02, prog)));
       const cand = proposeMove(this.cur, n, size, rnd, this.phase === 1);
       this.iter++;
       if (cand) {
-        const ev = evaluatePlan(cand, C, set, R); this.evals++;
+        const ev = this.lite ? evaluateLite(cand, C, set, R) : evaluatePlan(cand, C, set, R); this.evals++;
         const sc = score(ev, cand);
+        if (this.lite) this.pushElite(cand, sc);
         const dlt = sc - this.curScore;
         if (dlt >= 0 || rnd() < Math.exp(dlt / T)) { this.cur = cand; this.curEv = ev; this.curScore = sc; }
         if (this.curScore > this.bestScore) { this.best = this.cur; this.bestEv = this.curEv; this.bestScore = this.curScore; }
@@ -2486,7 +2588,8 @@ function renderOptResult(search, C, set, R, warnings) {
     "最終エナジーは「(レシピ画面のエナジー＋追加食材の基礎エナジー)×フィールドボーナス×イベントボーナス」で、大成功は2倍（日曜3倍）がかかります。食材の数ボーナスとレシピレベルは、レシピ食材だけにかかります",
     "回復スキル・料理チャンスS・料理パワーアップS・エナジーチャージ・食材セレクト・きのみバースト系（ばけのかわ・りゅうせいぐん・みかづきのいのり含む）を反映しています。ミミッキュは大成功（3倍）が18%で起きる前提の期待値、ラティオスはドラゴンタイプの種類数とラティアスの編成、クレセリアはエスパータイプの種類数で獲得数が増えます。それ以外のスキル（保留中のゆびをふる・きのみゾーンを含む）は含めていません（ページ下部の一覧を参照）。バリヤード・メタモンは、チームの他のポケモンからランダムにコピーする期待値（スキルレベルは自身の値）で計算しています",
     "ごはんは、起床後1時間・7時間・13時間に作る想定です。その時点までに集まった食材（期待値）と週末備蓄の合計が、それまでに使う食材の合計以上になるように、料理を決めています。月曜の朝は、集まった食材が少ないため、備蓄がないと作れないことがあります。最終日（日曜）の夜に集めた食材は、料理に使えません",
-    "編成の探索は、食材が集まる時間を考えない近似で行い、そのあとで、時間を考えた献立を作っています。そのため、編成は最適とは限りません",
+    "睡眠中にストックできるスキル発動は、スキルとくい・オールが最大2回、それ以外は最大1回として計算しています（睡眠中もタップする設定のときは制限しません）",
+    "編成の探索は、前半は食材が集まる時間を考えない近似、後半は時間を簡易的に考えた評価で行い、上位の候補と最終案を厳しい評価で比べ直しています。そのため、編成は最適とは限りません",
     "食材ゲットSなどランダムな食材は期待値のため、実際の獲得数とはずれることがあります",
     "結果は目安です。実際のゲームとは差が出る場合があります"
   ];
@@ -2560,17 +2663,20 @@ function* refineGen(search, C, set, R) {
   }
 }
 
-/* ===== 編成の探索（固定編成の山登り → 有力候補に絞った組み合わせ探索 → 仕上げ）===== */
+/* ===== 編成の探索（固定編成の山登り → 有力候補に絞った組み合わせ探索 → 上位候補の比べ直し → 仕上げ）===== */
 // 候補が多いと、ランダムな入れ替えだけでは、よい組み合わせにたどり着きにくい。
 // ①まず、5体固定の編成を「全部の入れ替え」から一番よいものを選ぶ山登りで求める（複数回）
 // ②その編成と、入れ替えると効果が高い候補だけに絞って、時間帯ごとの入れ替えを探す
-// ③最後に、厳しい評価で、1体ずつ入れ替えを試す（仕上げ）
+//    （前半は簡易な評価、後半は食材が集まる時間を考えた軽量な評価。後半に見つけた上位の編成を覚えておく）
+// ③覚えておいた上位の編成を、厳しい評価で比べ直して、一番よいものを選ぶ
+// ④最後に、厳しい評価で、1体ずつ入れ替えを試す（仕上げ）
 // 主要な役：好物のきのみ・食材とくい・料理チャンス・げんき回復（オール／みかづきのいのり）
 function isCoreRole(c) {
   return (c.category === "きのみ" && c.isFav) || c.category === "食材" || c.kind === "cc" || c.kind === "all" || (c.kind === "bbGroup" && c.val > 0);
 }
 function* fullGen(C, set, R, effort, out) {
   const nAll = C.length, size = Math.max(1, Math.min(set.teamSize || TEAM_SIZE, nAll));
+  LITE_WARM = null;   // 軽量評価の出発点をリセット
   // 探索の範囲：主要な役の候補が5体以上いれば、まず「固定の5体」をその候補だけから選ぶ。そのあとの入れ替えの探索は、全候補を対象にする
   let base = C.map((_, i) => i);
   out.coreCount = 0;
@@ -2625,12 +2731,26 @@ function* fullGen(C, set, R, effort, out) {
   others.length = Math.min(others.length, Math.max(8, Math.ceil(nAll * 0.25)));
   const poolIdx = team.concat(others);
   const Cp = poolIdx.map(i => C[i]);
-  const sp = createSearch(Cp, set, R, { init: team.map((_, k) => k), phase1Iters: Math.max(1, Math.round(100 * effort)), phase2Iters: Math.max(1, Math.round(1500 * effort)), seed: 20261110 });
+  const sp = createSearch(Cp, set, R, { init: team.map((_, k) => k), phase1Iters: Math.max(1, Math.round(100 * effort)), phase2Iters: Math.max(1, Math.round(1500 * effort)), seed: 20261110, lateFrac: LITE_FRAC });
   while (!sp.done) {
-    sp.step(3);
-    yield { p: 0.4 + 0.4 * sp.progress(), msg: "時間帯ごとの入れ替えを探しています…" };
+    sp.step(sp.lite ? 1 : 3);   // 軽量な時系列評価は1回が重いので、1回ずつ進める
+    yield { p: 0.4 + 0.32 * sp.progress(), msg: sp.lite ? "食材が集まる時間を考えて、編成を磨いています…" : "時間帯ごとの入れ替えを探しています…" };
   }
-  out.best = sp.best.map(b => b.map(k => poolIdx[k]));
+  // 後半の探索で見つけた上位の編成を、厳しい評価で比べ直して、一番よいものを選ぶ
+  const toFull = sc => sc.map(b => b.map(k => poolIdx[k]));
+  let bestFull = toFull(sp.best);
+  if (sp.elite.length) {
+    const keyOf = sc => JSON.stringify(sc);
+    const lists = sp.elite.map(e => toFull(e.sc));
+    if (!lists.some(sc => keyOf(sc) === keyOf(bestFull))) lists.push(bestFull);
+    let bs = -Infinity;
+    for (let i = 0; i < lists.length; i++) {
+      yield { p: 0.72 + 0.08 * (i / lists.length), msg: "上位の編成を、厳しい評価で比べています…" };
+      const v = strictTotal(lists[i], C, set, R);
+      if (v > bs) { bs = v; bestFull = lists[i]; }
+    }
+  }
+  out.best = bestFull;
   out.bestEv = evaluatePlan(out.best, C, set, R);
   out.baselineSched = fixed(team);
   out.baseline = evaluatePlan(out.baselineSched, C, set, R);
