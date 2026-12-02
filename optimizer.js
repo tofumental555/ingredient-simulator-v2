@@ -13,7 +13,7 @@ const SLOT_CONFIG = [
 
 
 const TEAM_SIZE = 5;               // 編成枠は5固定
-const OPT_VERSION = "v2.2 料理優先モードの編成選びを全候補に変更（2026-12-02）";   // アップロードの確認用。コードを更新するたびに書き換える
+const OPT_VERSION = "v2.3 料理実績：ジャンル絞り込み・進み具合の一覧・大成功マーク（2026-12-02）";   // アップロードの確認用。コードを更新するたびに書き換える
 // 料理優先モード：食材数がこの数以上の料理を作れた食事に、ボーナス点を足して探索する（ボーナスは探索用の点で、表示するエナジーには入れない）
 const PRIO_MIN_COUNT = 100;
 const PRIO_BONUS = 1e6;
@@ -1908,10 +1908,14 @@ const ACT_KEY = "pks_opt_actual_v2";   // 旧版（v1）は「その日の値」
 const COOK_KEY = "pks_opt_cooks_v1";   // 実際に作った料理（食事21回分。レシピ名。"__none__"=作らなかった）
 function loadActuals() { try { const a = JSON.parse(localStorage.getItem(ACT_KEY) || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
 function loadCooks() { try { const a = JSON.parse(localStorage.getItem(COOK_KEY) || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
-function cookOptionsHtml() {
+// 料理の選択肢は、今回の計算で使うレシピ（条件①で選んだジャンルだけ）に絞る
+function cookOptionsHtml(RR) {
   const genres = [["カレー", "カレー・シチュー"], ["サラダ", "サラダ"], ["デザート", "デザート・ドリンク"]];
-  return `<option value="">未記録</option><option value="__none__">作らなかった</option>` + genres.map(([g, name]) =>
-    `<optgroup label="${esc(name)}">${RECIPES.filter(r => r.genre === g).sort((a, b) => b.count - a.count).map(r => `<option value="${esc(r.jp)}">${esc(r.label)}（${r.count}個）</option>`).join("")}</optgroup>`).join("");
+  const list = (RR && RR.length) ? RR : RECIPES;
+  return `<option value="">未記録</option><option value="__none__">作らなかった</option>` + genres.map(([g, name]) => {
+    const rs = list.filter(r => r.genre === g).sort((a, b) => b.count - a.count);
+    return rs.length ? `<optgroup label="${esc(name)}">${rs.map(r => `<option value="${esc(r.jp)}">${esc(r.label)}（${r.count}個）</option>`).join("")}</optgroup>` : "";
+  }).join("");
 }
 function dailyHtml(dayTot, P, RR) {
   let cum = 0;
@@ -1923,19 +1927,24 @@ function dailyHtml(dayTot, P, RR) {
       <td style="${td}"><input type="number" data-d="${d}" inputmode="numeric" placeholder="累計" oninput="onActualInput(this)" style="width:96px;padding:4px 6px;text-align:right;"></td>
       <td class="actDay" style="${td}"></td><td class="actDiff" style="${td}"></td></tr>`;
   }).join("");
-  const opts = cookOptionsHtml();
+  const opts = cookOptionsHtml(RR);
   const cookRows = DAY_NAMES.map((dn, d) => `<tr><td style="${td}text-align:left;vertical-align:top;">${dn}</td>${[0, 1, 2].map(b => {
     const m = 3 * d + b, j = P ? P[m] : -1, plan = (j >= 0 && RR) ? RR[j] : null;
-    return `<td style="${td}text-align:left;white-space:normal;min-width:128px;"><select data-m="${m}" onchange="onCookInput(this)" style="width:100%;font-size:11px;">${opts}</select><div class="cookHint" data-plan="${plan ? esc(plan.jp) : ""}" style="font-size:10px;color:var(--pks-text-dim);margin-top:2px;">予定：${plan ? esc(plan.label) : "なし"}</div></td>`;
+    return `<td style="${td}text-align:left;white-space:normal;min-width:132px;"><select data-m="${m}" onchange="onCookInput(this)" style="width:100%;font-size:11px;">${opts}</select>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;margin-top:2px;">
+        <div class="cookHint" data-plan="${plan ? esc(plan.jp) : ""}" data-plan-label="${plan ? esc(plan.label) : ""}" style="font-size:10px;color:var(--pks-text-dim);">予定：${plan ? esc(plan.label) : "なし"}</div>
+        <label style="font-size:10px;white-space:nowrap;color:var(--pks-text-dim);margin:0;cursor:pointer;"><input type="checkbox" class="cookGreat" data-m="${m}" onchange="onGreatInput(this)" style="width:auto;min-width:0;margin:0 2px 0 0;vertical-align:middle;">大成功</label>
+      </div></td>`;
   }).join("")}</tr>`).join("");
   return `<div class="pks-result-section-title">曜日ごとのエナジー（予測）と実績</div>
     <div style="overflow-x:auto;"><table id="dailyTbl" style="border-collapse:collapse;font-size:11px;min-width:100%;">
     <thead><tr><th style="${th}text-align:left;">曜日</th><th style="${th}">その日<br>（予測）</th><th style="${th}">累計<br>（予測）</th><th style="${th}">累計<br>（実績を入力）</th><th style="${th}">その日<br>（実績・自動）</th><th style="${th}">累計との差</th></tr></thead><tbody>${rows}</tbody></table></div>
     <p class="pks-note" style="margin:6px 0 0;">実績には、その日が終わった時点の週の累計エナジーを入力してください。その日の実績は「当日の累計 − 前日の累計」で自動計算します（前日が未入力の日は空欄）。実績はこの端末に保存されます。</p>
     <div class="pks-result-section-title">実際に作った料理の記録</div>
+    <div id="cookSum" style="font-size:12px;line-height:1.8;color:var(--pks-text);margin-bottom:8px;"></div>
     <div style="overflow-x:auto;"><table id="cookTbl" style="border-collapse:collapse;font-size:11px;min-width:100%;">
     <thead><tr><th style="${th}text-align:left;">曜日</th><th style="${th}text-align:left;">朝</th><th style="${th}text-align:left;">昼</th><th style="${th}text-align:left;">夜</th></tr></thead><tbody>${cookRows}</tbody></table></div>
-    <p class="pks-note" id="cookSum" style="margin:6px 0 0;"></p>`;
+    <p class="pks-note" style="margin:6px 0 0;">料理を選ぶと、「大成功」にチェックを付けられます。選べる料理は、条件①で選んだジャンルだけです。</p>`;
 }
 function onActualInput(el) {
   const a = loadActuals();
@@ -1963,27 +1972,61 @@ function syncActuals() {
   });
   syncCooks();
 }
+const GREAT_KEY = "pks_opt_great_v1";   // 料理実績で大成功だった食事（食事21回分。true/false）
+function loadGreat() { try { const a = JSON.parse(localStorage.getItem(GREAT_KEY) || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
 function onCookInput(el) {
   const a = loadCooks();
   a[+el.dataset.m] = el.value;
   try { localStorage.setItem(COOK_KEY, JSON.stringify(a)); } catch (e) { /* 保存できなくても動作は続ける */ }
   syncCooks();
 }
+function onGreatInput(el) {
+  const a = loadGreat();
+  a[+el.dataset.m] = !!el.checked;
+  try { localStorage.setItem(GREAT_KEY, JSON.stringify(a)); } catch (e) { /* 保存できなくても動作は続ける */ }
+  syncCooks();
+}
+// 料理の記録を画面に反映し、予定21食に対する進み具合（作成済み・あと作る予定・予定と違う記録）をまとめる
 function syncCooks() {
-  const a = loadCooks();
+  const a = loadCooks(), gr = loadGreat();
   const big = new Set(RECIPES.filter(r => r.count >= PRIO_MIN_COUNT).map(r => r.jp));
-  let rec = 0, nBig = 0, same = 0;
+  const labelOf = jp => { const r = RECIPES.find(x => x.jp === jp); return r ? r.label : jp; };
+  let made = 0, none = 0, unrec = 0, same = 0, great = 0, nBig = 0, remainN = 0;
+  const remain = new Map(), off = [];
   document.querySelectorAll("#cookTbl select").forEach(sel => {
-    const v = a[+sel.dataset.m] || "";
+    const m = +sel.dataset.m, v = a[m] || "";
+    if (v && v !== "__none__" && ![...sel.options].some(o => o.value === v)) {   // 選べるジャンルを変えたあとでも、記録済みの料理は消さない
+      const op = document.createElement("option"); op.value = v; op.textContent = labelOf(v); sel.appendChild(op);
+    }
     sel.value = [...sel.options].some(o => o.value === v) ? v : "";
     const hint = sel.parentElement.querySelector(".cookHint");
-    const plan = hint ? hint.dataset.plan : "";
+    const plan = hint ? hint.dataset.plan : "", planLabel = hint ? hint.dataset.planLabel : "";
+    const cb = sel.parentElement.querySelector(".cookGreat");
+    const cooked = sel.value !== "" && sel.value !== "__none__";
+    if (cb) { cb.disabled = !cooked; cb.checked = cooked && !!gr[m]; }
     const match = sel.value !== "" && (sel.value === "__none__" ? plan === "" : sel.value === plan);
-    if (sel.value) { rec++; if (big.has(sel.value)) nBig++; if (match) same++; }
+    const who = DAY_NAMES[Math.floor(m / 3)] + MEAL_NAMES[m % 3];
+    if (sel.value === "") {
+      unrec++;
+      if (plan) { remainN++; remain.set(planLabel, (remain.get(planLabel) || 0) + 1); }
+    } else if (cooked) {
+      made++;
+      if (big.has(sel.value)) nBig++;
+      if (cb && cb.checked) great++;
+      if (match) same++; else off.push(`${who}：${labelOf(sel.value)}（予定：${planLabel || "なし"}）`);
+    } else {
+      none++;
+      if (plan) off.push(`${who}：作らなかった（予定：${planLabel}）`);
+    }
     if (hint) hint.style.color = match ? "var(--pks-green)" : "var(--pks-text-dim)";
   });
   const el = document.getElementById("cookSum");
-  if (el) el.textContent = `記録 ${rec}/21食 ／ 食材数${PRIO_MIN_COUNT}個以上の料理 ${nBig}食 ／ 予定と同じ ${same}食`;
+  if (!el) return;
+  const remainList = [...remain].sort((x, y) => y[1] - x[1]).map(([n, c]) => `・${esc(n)} ×${c}`).join("<br>");
+  el.innerHTML = `<div><b>作成済み ${made}/21食</b>（予定どおり ${same}食 ／ 予定と違う ${off.length}食）　作らなかった ${none}食 ／ 未記録 ${unrec}食</div>
+    <div>大成功 ${great}/${made}食 ／ 食材数${PRIO_MIN_COUNT}個以上の料理 ${nBig}食</div>
+    <div style="margin-top:4px;"><b>あと作る予定の料理</b>（未記録の予定 ${remainN}食）<br>${remainList || "なし"}</div>
+    <div style="margin-top:4px;"><b>予定と違う記録</b><br>${off.length ? off.map(t => "・" + esc(t)).join("<br>") : "なし"}</div>`;
 }
 
 /* ===== 最適化結果の保持 ===== */
