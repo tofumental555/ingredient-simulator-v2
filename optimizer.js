@@ -13,7 +13,7 @@ const SLOT_CONFIG = [
 
 
 const TEAM_SIZE = 5;               // 編成枠は5固定
-const OPT_VERSION = "v2.1 料理優先モード・実績は累計入力（2026-12-02）";   // アップロードの確認用。コードを更新するたびに書き換える
+const OPT_VERSION = "v2.2 料理優先モードの編成選びを全候補に変更（2026-12-02）";   // アップロードの確認用。コードを更新するたびに書き換える
 // 料理優先モード：食材数がこの数以上の料理を作れた食事に、ボーナス点を足して探索する（ボーナスは探索用の点で、表示するエナジーには入れない）
 const PRIO_MIN_COUNT = 100;
 const PRIO_BONUS = 1e6;
@@ -2379,7 +2379,7 @@ function ensurePriorityUI() {
       <option value="energy">エナジー最大（標準）</option>
       <option value="cook">料理優先（食材数${PRIO_MIN_COUNT}個以上の料理を作り続ける）</option>
     </select></div>
-    <p class="pks-note" style="margin:4px 0 0;">料理優先：食材数${PRIO_MIN_COUNT}個以上の料理を、できるだけ多くの食事で作る編成を探します。そのうえで、大成功率が上限まで上がるように、料理チャンスなどの役も選びます。食材を集める役・料理を強化する役を優先するため、好物のきのみ要員は選ばれにくくなります。</p>`;
+    <p class="pks-note" style="margin:4px 0 0;">料理優先：食材数${PRIO_MIN_COUNT}個以上の料理を、できるだけ多くの食事で作る編成を探します。その食数を最大にしたうえで、残りの枠は、週のエナジーが最大になるように（きのみ要員か料理チャンスの役かなどを）選びます。</p>`;
   anchor.insertAdjacentElement("afterend", box);
 }
 
@@ -2658,7 +2658,7 @@ function renderOptResult(search, C, set, R, warnings) {
   if (set.ex.mode !== "normal") notes.push(`EXモード（${set.ex.mode === "cyan" ? "シアンの砂浜EX" : "ワカクサ本島EX"}）：メイン=${set.ex.main}、サブ=${set.ex.sub1}・${set.ex.sub2}。好物以外のポケモンはお手伝い時間が長くなります`);
   if (set.priority === "cook") {
     const bigN = dish.P.filter(j => j >= 0 && dish.R[j].count >= PRIO_MIN_COUNT).length;
-    notes.push(`料理優先モード：食材数${PRIO_MIN_COUNT}個以上の料理を、21食中${bigN}食で作る提案です。探索ではこの食数にボーナス点を付けていますが、表示しているエナジーにはボーナスを含めていません。エナジー最大モードより、週合計が下がることがあります`);
+    notes.push(`料理優先モード：食材数${PRIO_MIN_COUNT}個以上の料理を、21食中${bigN}食で作る提案です。探索では、この食数にボーナス点を付けて最大にしたうえで、エナジーが最大になる編成を選んでいます。表示しているエナジーにはボーナスを含めていません。エナジー最大モードより、週合計が下がることがあります`);
   }
   const all = notes.concat(warnings);
   html += `<div class="pks-extra-item" style="margin-top:12px;">${all.map(n => "・" + esc(n)).join("<br>")}</div></div>`;
@@ -2738,9 +2738,6 @@ function* refineGen(search, C, set, R) {
 // ④最後に、厳しい評価で、1体ずつ入れ替えを試す（仕上げ）
 // 主要な役：好物のきのみ・食材とくい・料理チャンス・げんき回復（オール／みかづきのいのり）
 function isCoreRole(c, set) {
-  if (set && set.priority === "cook") {   // 料理優先：食材を集める・大成功率やなべ容量を増やす役。好物のきのみ要員は入れない
-    return c.category === "食材" || c.kind === "cc" || c.kind === "all" || c.kind === "pot" || c.kind === "ingsel" || c.kind === "assist" || (c.kind === "bbGroup" && c.val > 0);
-  }
   return (c.category === "きのみ" && c.isFav) || c.category === "食材" || c.kind === "cc" || c.kind === "all" || (c.kind === "bbGroup" && c.val > 0);
 }
 function* fullGen(C, set, R, effort, out) {
