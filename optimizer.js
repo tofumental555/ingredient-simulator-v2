@@ -17,7 +17,7 @@ const SLOT_CONFIG = [
 
 
 const TEAM_SIZE = 5;               // 編成枠は5固定
-const OPT_VERSION = "v7.0 性格補正の修正・げんき回復の性格・スキル天井・食材配列の制限・表記ゆれの統一（2026-12-03）";   // アップロードの確認用。コードを更新するたびに書き換える
+const OPT_VERSION = "v7.1 結果に1日フル稼働の目安（きのみエナジー・食材数・スキル回数）を追加（2026-12-03）";   // アップロードの確認用。コードを更新するたびに書き換える
 // 料理優先モード：食材数がこの数以上の料理を作れた食事に、ボーナス点を足して探索する（ボーナスは探索用の点で、表示するエナジーには入れない）
 const PRIO_MIN_COUNT = 100;
 const PRIO_BONUS = 1e6;
@@ -2554,6 +2554,24 @@ function roundToSum(vals) {
   for (let q = 0; q < rem && q < fr.length; q++) fl[fr[q][1]]++;
   return fl;
 }
+/* ===== 1日フル稼働した場合の1匹あたりの目安（結果の「ポケモン別」に表示）===== */
+// 前提：1日（起床15.5時間＋睡眠8.5時間）ずっとチームにいて、げんきは常に81以上（お手伝い時間×0.45）。
+// 自分以外のポケモンの効果（おてぼ・おてつだいブースト／サポートなどの即完了）は無視する。自分のおてスピだけ反映する。
+// きのみ＝お手伝いで拾うきのみのエナジー（きのみバースト等のスキル分は含まない）、食材＝お手伝いで拾う食材の数（スキルで得る食材は含まない）
+function dailyStats(c) {
+  const interval = c.base0 * (1 - Math.min(c.ownSpeed, 0.35)) * genkiMult(150);
+  const awake = 15.5 * 3600 / interval, sleep = 8.5 * 3600 / interval;
+  const sleepIng = (!sleepTap && c.helpsUntilFull < Infinity) ? Math.min(sleep, c.helpsUntilFull) : sleep;   // 睡眠中にタップしないと、所持数が満タンで食材を取れない
+  const helps = awake + sleep, ingHelps = awake + sleepIng;
+  const berryE = (ingHelps * (1 - c.fr) * c.bp + (helps - ingHelps) * c.bp) * c.perBerry;
+  const perIng = c.ingList.reduce((a, x) => a + x[1], 0) + c.extraList.reduce((a, x) => a + x[1], 0);
+  const ing = ingHelps * c.fr * c.ingList.reduce((a, x) => a + x[1], 0) + ingHelps * c.extraList.reduce((a, x) => a + x[1], 0);
+  let sleepTrig = sleepIng * c.skillRate;
+  if (!sleepTap) sleepTrig = Math.min(sleepTrig, c.capNight);   // 睡眠中にためられるスキル発動の上限
+  const trig = awake * c.skillRate + sleepTrig;
+  return { helps, berryE, ing, trig };
+}
+
 function roleTags(c) {
   const t = [];
   if (c.kind) t.push("スキルLv" + c.slEff);
@@ -2671,7 +2689,12 @@ function renderOptResult(search, C, set, R, warnings) {
       <div class="pks-pb-row"><span class="pks-pb-ing">編成時間</span><span class="pks-pb-val">${r.h.toFixed(0)}時間（週の${(r.h / 168 * 100).toFixed(0)}%）</span></div>
       <div class="pks-pb-row"><span class="pks-pb-ing">編成中の平均げんき</span><span class="pks-pb-val">${r.e.toFixed(0)}</span></div>
       <div class="pks-pb-row"><span class="pks-pb-ing">お手伝い回数</span><span class="pks-pb-val">${Math.round(r.n)}回</span></div>
+      ${(() => { const d = dailyStats(r.c); return `<div style="border-top:1px solid rgba(169,142,232,0.12);margin-top:4px;padding-top:4px;">
+        <div class="pks-pb-row"><span class="pks-pb-ing">1日フル稼働：きのみエナジー</span><span class="pks-pb-val">${fmtE(d.berryE)}</span></div>
+        <div class="pks-pb-row"><span class="pks-pb-ing">1日フル稼働：食材数</span><span class="pks-pb-val">${d.ing.toFixed(1)}個</span></div>
+        <div class="pks-pb-row"><span class="pks-pb-ing">1日フル稼働：スキル回数</span><span class="pks-pb-val">${d.trig.toFixed(2)}回</span></div></div>`; })()}
     </div>`).join("");
+  html += `<p class="pks-note" style="margin:6px 0 0;">「1日フル稼働」は、1日ずっと編成され、げんきが常に81以上（お手伝い時間×0.45）だった場合の目安です。自分以外のポケモンの効果（おてぼ・おてつだいの即完了など）は無視し、自分のおてスピだけ反映しています。きのみはお手伝いで拾う分（きのみバーストは含まない）、食材はお手伝いで拾う分（スキルで得る食材は含まない）、スキル回数は天井・睡眠中の上限を反映しています。</p>`;
 
   {
     const RR = dish.R, P = dish.P;
