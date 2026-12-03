@@ -2,6 +2,10 @@ if (typeof PKS === "undefined") {
 document.body.insertAdjacentHTML("afterbegin", '<div style="position:relative;z-index:50;max-width:520px;margin:0 auto 14px;padding:10px 12px;border-radius:10px;border:1.5px solid rgba(255,126,126,0.6);background:rgba(255,126,126,0.12);color:#ffb3b3;font-size:12px;line-height:1.7;">calc.js を読み込めませんでした。calc.js が、このページと同じ場所にあるか確認してください。</div>');
   throw new Error("calc.js not loaded");
 }
+if (typeof PKS.refreshPatternSelect !== "function") {
+document.body.insertAdjacentHTML("afterbegin", '<div style="position:relative;z-index:50;max-width:520px;margin:0 auto 14px;padding:10px 12px;border-radius:10px;border:1.5px solid rgba(255,126,126,0.6);background:rgba(255,126,126,0.12);color:#ffb3b3;font-size:12px;line-height:1.7;">calc.js が古いままです（v7.0 以降が必要です）。GitHub の calc.js を入れ替え、ブラウザのキャッシュを消して再読み込みしてください。</div>');
+  throw new Error("calc.js is outdated");
+}
 /* ===== 定数 ===== */
 // 2つのツール共通の定数は calc.js（PKS）から読む
 const { SUB_SKILLS, PATTERNS, NATURES_UP, NATURES_DOWN, SUB_IDS, SUB_LABELS, WEEK_SECONDS, LEVEL_TIME_COEF } = PKS;
@@ -13,7 +17,7 @@ const SLOT_CONFIG = [
 
 
 const TEAM_SIZE = 5;               // 編成枠は5固定
-const OPT_VERSION = "v2.3 料理実績：ジャンル絞り込み・進み具合の一覧・大成功マーク（2026-12-02）";   // アップロードの確認用。コードを更新するたびに書き換える
+const OPT_VERSION = "v7.0 性格補正の修正・げんき回復の性格・スキル天井・食材配列の制限・表記ゆれの統一（2026-12-03）";   // アップロードの確認用。コードを更新するたびに書き換える
 // 料理優先モード：食材数がこの数以上の料理を作れた食事に、ボーナス点を足して探索する（ボーナスは探索用の点で、表示するエナジーには入れない）
 const PRIO_MIN_COUNT = 100;
 const PRIO_BONUS = 1e6;
@@ -56,6 +60,7 @@ const DEFAULT_BB = {
     others: [[1,1,1,1,2],[1,1,1,2,3],[1,1,2,3,4],[1,2,2,3,5],[1,2,3,5,7],[1,2,4,6,9]]
   }
 };
+const GIFT_VALUES = [4, 6, 8, 10, 12, 15, 17];   // プレゼント（デリバード）Lv1〜7。Lv7は17個（2026-12-03に16→17へ修正）
 const DEFAULT_INGGET = {   // 食材ゲットS：ランダムな食材を獲得（リサーチノートに記録済みの食材から）
   jp: "食材ゲットS", en: "Ingredient Magnet S",
   values: [6, 8, 11, 14, 17, 21, 24],
@@ -63,7 +68,7 @@ const DEFAULT_INGGET = {   // 食材ゲットS：ランダムな食材を獲得�
   plusNames: { jp: ["プラスル", "ストリンダー（ハイなすがた）"], en: [] },   // プラス：ほかのプラス/マイナス持ちがいると、自分のLv1食材が追加
   plusBase: [5, 7, 9, 11, 13, 16, 18], plusExtra: [6, 7, 8, 9, 10, 11, 12],
   giftNames: { jp: ["デリバード"], en: [] },                                    // プレゼント（アメの追加効果はエナジーに無関係なので無視）
-  giftValues: [4, 6, 8, 10, 12, 15, 16]
+  giftValues: GIFT_VALUES
 };
 const DEFAULT_COOKASSIST = {   // ビルドアップ（料理アシストS・ヘラクロス）：ランダムな食材＋料理の大成功率アップ（大成功まで持続）
   jp: "ビルドアップ", en: "Cooking Assist S",
@@ -115,6 +120,8 @@ function ensureEnergyDefaults() {
   const BB = ENERGY.skillEnergy.berryBurst;
   for (const k of ["disguise", "meteor", "lunar"]) if (!BB[k]) BB[k] = DEFAULT_BB[k];
   ENERGY.skillEnergy.ingGet = Object.assign({}, DEFAULT_INGGET, ENERGY.skillEnergy.ingGet || {});
+  // energy_data.json に古い値（デリバードのLv7=16個）が残っていても、17個に直す
+  { const gv = ENERGY.skillEnergy.ingGet.giftValues; if (Array.isArray(gv) && gv.length >= 7 && gv[6] === 16) gv[6] = GIFT_VALUES[6]; }
   if (!ENERGY.skillEnergy.cookAssist) ENERGY.skillEnergy.cookAssist = DEFAULT_COOKASSIST;
   if (!ENERGY.skillEnergy.stockpile) ENERGY.skillEnergy.stockpile = DEFAULT_STOCKPILE;
   if (!ENERGY.skillEnergy.helpBoost) ENERGY.skillEnergy.helpBoost = DEFAULT_HELPBOOST;
@@ -123,6 +130,7 @@ function ensureEnergyDefaults() {
 }
 
 function buildEnergyIndexes() {
+  PKS.deepNorm(ENERGY);   // 食材名・スキル名の表記ゆれ（ふといながねぎ／おいしいシッポ／括弧前の空白など）を統一
   ensureEnergyDefaults();
   const ings = ENERGY.ingredients;
   KN = ings.length;
@@ -200,7 +208,7 @@ function modsFor(pokemon, set) {
     else if (e.kind === "skillRate") m.skillRate *= e.value;
     else if (e.kind === "ingSel") m.ingSel *= e.value;
     else if (e.kind === "skillLv") m.lvPlus += Math.round(e.value);
-    else if (e.kind === "extraDrop") { const idx = ING_BY_LANG[e.ing]; if (idx !== undefined) m.extra.push([idx, e.value]); }
+    else if (e.kind === "extraDrop") { const idx = ING_BY_LANG[PKS.normName(e.ing)]; if (idx !== undefined) m.extra.push([idx, e.value]); }
   }
   const ex = set.ex;
   if (ex && ex.mode !== "normal") {
@@ -356,7 +364,8 @@ function prepCandidate(saved, set) {
     timeMult: m.timeMult, ingPlus: m.ingPlus, invPlus: m.invPlus, skillRateMult: m.skillRate, extraPerHelp: extraTotal
   });
   const level = saved.lv, cnt = st.cnt;
-  const base0 = st.baseTime, fr = st.fr, skillRate = st.skillRate, bp = st.bp, helpsUntilFull = st.helpsUntilFull;
+  const base0 = st.baseTime, fr = st.fr, skillRate = st.skillRate, bp = st.bp, helpsUntilFull = st.helpsUntilFull;   // skillRate は天井を考慮した実質の発動率
+  const healMult = st.healMult;   // 性格によるげんき回復量の倍率
   const ingList = st.ingList.map(([n, c]) => [ING_BY_LANG[n], c]).filter(x => x[0] !== undefined);
 
   // スキル（コピー役以外は、レベル1〜7それぞれの効果を用意しておく）
@@ -382,7 +391,7 @@ function prepCandidate(saved, set) {
   return {
     name: pokemon.name, label: saved.label, pokemon, level,
     base0, ownSpeed: cnt("おてスピM") * 0.14 + cnt("おてスピS") * 0.07, otebo: cnt("おてぼ") * 0.05,
-    fr, bp, ingList, extraList, helpsUntilFull, skillRate, kind, val, heal2, bbOwn, bbOther, bbGreat, grp, approx, helps, helpsL, latiosName, extra, firstIng, great, boostType, boostRow, ingSel, skTab, capNight, perBerry,
+    fr, bp, ingList, extraList, helpsUntilFull, skillRate, healMult, kind, val, heal2, bbOwn, bbOther, bbGreat, grp, approx, helps, helpsL, latiosName, extra, firstIng, great, boostType, boostRow, ingSel, skTab, capNight, perBerry,
     category: pokemon.category, skillType: t, sl: Lraw, slEff: L,
     dataMissing: pokemon.ingredientFindRate == null || pokemon.skillRate == null,
     plusMinus: PW.plusMinusGroup[LANG].includes(pokemon.name), isFav: m.isFav, isMain: m.isMain
@@ -491,8 +500,9 @@ function simulate(sched, C, set, track) {
     const T = sched[st.d * 3 + st.bi];
     if (st.first) {
       if (st.bi === 0 && st.d > 0) {
+        // 起床時の回復：睡眠スコア100で+100（性格のげんき回復量の倍率がかかる）。上限は100
         const prev = sched[(st.d - 1) * 3 + 2];
-        for (let q = 0; q < prev.length; q++) if (e[prev[q]] < 100) e[prev[q]] = 100;
+        for (let q = 0; q < prev.length; q++) { const pi = prev[q]; if (e[pi] < 100) e[pi] = Math.min(100, e[pi] + 100 * C[pi].healMult); }
       }
       if (st.sleep) { nightHelps.fill(0); nightTrig.fill(0); }
     }
@@ -520,7 +530,7 @@ function simulate(sched, C, set, track) {
         for (let z = 0; z < c.extraList.length; z++) supply[c.extraList[z][0]] += ingHelps * c.extraList[z][1];
       }
       if (c.kind) {
-        let trig = ingHelps * c.skillRate;   // 睡眠中にタップなしで所持数が満タンになった後は、スキルも発動しない（食材シミュレーターと同じ扱い）
+        let trig = ingHelps * c.skillRate;   // 睡眠中にタップなしで所持数が満タンになった後は、スキルも発動しない（食材シミュレーターと同じ扱い）。skillRate は天井を考慮した実質の発動率
         if (!sleepTap && st.sleep) {
           const room = Math.max(0, c.capNight - nightTrig[i]);
           trig = Math.min(trig, room); nightTrig[i] += trig;
@@ -556,7 +566,7 @@ function simulate(sched, C, set, track) {
     }
     for (let q = 0; q < T.length; q++) {
       const i = T[q];
-      e[i] = Math.min(150, Math.max(0, e[i] - 6 * st.dt + add[i]));
+      e[i] = Math.min(150, Math.max(0, e[i] - 6 * st.dt + add[i] * C[i].healMult));   // 回復量には、性格の倍率がかかる
     }
     // 最後の食事（日曜の夜）のあとに集めた食材は、料理に使えないので数えない
     if (st.meal < 0) { for (let k = 0; k < KN; k++) supply[k] = stepSnap[k]; }
@@ -688,7 +698,7 @@ function solveDishes(supply, classes, set, R) {
     return ENERGY.recipeLevelBonusPercent[lv - 1] / 100;
   };
   const boostK = new Float64Array(KN).fill(1);      // イベント：特定食材のエナジー倍率
-  for (const b of (set.ingBoost || [])) { const bi = ING_BY_LANG[b.ing]; if (bi !== undefined) boostK[bi] *= b.m; }
+  for (const b of (set.ingBoost || [])) { const bi = ING_BY_LANG[PKS.normName(b.ing)]; if (bi !== undefined) boostK[bi] *= b.m; }
   const Edish = R.map(r => {
     let bm = 1; for (let k = 0; k < KN; k++) if (r.need[k] > 0 && boostK[k] !== 1) bm *= boostK[k];
     return (r.lv0 + Math.round(r.lv0 * lvOf(r))) * bm;     // その食材を含む料理は、料理のエナジーに倍率
@@ -787,7 +797,7 @@ function finalizeDishes(dish, supply, set) {
   if (dish.status !== "optimal") return dish;
   const { classes, R, Edish, xs } = dish, Cn = classes.length;
   const boostK = new Float64Array(KN).fill(1);
-  for (const b of (set.ingBoost || [])) { const bi = ING_BY_LANG[b.ing]; if (bi !== undefined) boostK[bi] *= b.m; }
+  for (const b of (set.ingBoost || [])) { const bi = ING_BY_LANG[PKS.normName(b.ing)]; if (bi !== undefined) boostK[bi] *= b.m; }
   const counts = classes.map(() => new Map());
   for (let c = 0; c < Cn; c++) {   // ① 整数に丸める
     const list = xs.filter(x => x.c === c), ints = roundToSum(list.map(x => x.v));
@@ -837,7 +847,7 @@ function recipeEnergy(R, set) {
     return ENERGY.recipeLevelBonusPercent[lv - 1] / 100;
   };
   const boostK = new Float64Array(KN).fill(1);
-  for (const b of (set.ingBoost || [])) { const bi = ING_BY_LANG[b.ing]; if (bi !== undefined) boostK[bi] *= b.m; }
+  for (const b of (set.ingBoost || [])) { const bi = ING_BY_LANG[PKS.normName(b.ing)]; if (bi !== undefined) boostK[bi] *= b.m; }
   const Edish = R.map(r => {
     let bm = 1; for (let k = 0; k < KN; k++) if (r.need[k] > 0 && boostK[k] !== 1) bm *= boostK[k];
     return (r.lv0 + Math.round(r.lv0 * lvOf(r))) * bm;
@@ -1237,6 +1247,7 @@ function optsMewIng(i) {
 function onPokemonChange(pre) {
   const name = document.getElementById(`${pre}_p`)?.value;
   document.getElementById(`${pre}_skwrap`)?.classList.toggle("pks-hidden", !MEW_NAMES.includes(name));
+  PKS.refreshPatternSelect(pre, pokemonDB);   // 食材Cがないポケモンは、食材配列に aac・abc を出さない
 }
 
 function pokemonFormHTML(pre, category) {
@@ -1363,7 +1374,7 @@ function applyPokemonData(pre, data) {
   if (!pEl) return false;
   if (![...pEl.options].some(o => o.value === data.p)) return false;
   pEl.value = data.p;
-  onPokemonChange(pre);
+  onPokemonChange(pre);   // 食材配列の選択肢も、このポケモンに合わせて整える
   const set = (suffix, val) => {
     const el = document.getElementById(`${pre}_${suffix}`);
     if (el) el.value = val;
@@ -1372,7 +1383,7 @@ function applyPokemonData(pre, data) {
   set("sl", data.sl);
   set("sk", data.sk || "");
   [0, 1, 2].forEach(i => set("mi" + i, (data.mi && data.mi[i]) || ""));
-  set("pat", data.pat);
+  set("pat", PKS.coercePattern(pokemonDB.find(p => p.name === data.p), data.pat));   // 食材Cがないポケモンに aac・abc が保存されていた場合は、cをbに読み替える
   set("nu", data.nu);
   set("nd", data.nd);
   SUB_IDS.forEach((sid, i) => set(sid, data.subs[i]));
@@ -1414,7 +1425,7 @@ function saveCurrentPokemon(pre) {
     p, lv, sl,
     ...(MEW_NAMES.includes(p) && g("sk") ? { sk: g("sk") } : {}),
     ...(MEW_NAMES.includes(p) && [g("mi0"), g("mi1"), g("mi2")].some(Boolean) ? { mi: [g("mi0") || "", g("mi1") || "", g("mi2") || ""] } : {}),
-    pat: g("pat") || "aab",
+    pat: PKS.coercePattern(pokemonDB.find(x => x.name === p), g("pat") || "aab"),   // 食材Cがないポケモンは、aac・abc では保存しない
     nu: g("nu") || "other",
     nd: g("nd") || "other",
     subs: SUB_IDS.map(sid => g(sid) || "その他")
@@ -1718,7 +1729,7 @@ function importFromTextarea() {
 
 
 /* --- にとよんツールのCSV読み込み --- */
-// せいかく → [上昇, 下降]（s=おてスピ, e=げんき回復, f=食材確率, k=スキル確率, x=EXP）。本編と同じ並びで、こうげき=s／ぼうぎょ=e／とくこう=f／とくぼう=k／すばやさ=x
+// せいかく → [上昇, 下降]（s=おてスピ, e=げんき回復, f=食材確率, k=スキル確率, x=EXP）。wiki確認済み（2026-12-03）
 const NATURE_EFFECT = {
   "さみしがり":["s","e"],"いじっぱり":["s","f"],"やんちゃ":["s","k"],"ゆうかん":["s","x"],
   "ずぶとい":["e","s"],"わんぱく":["e","f"],"のうてんき":["e","k"],"のんき":["e","x"],
@@ -1748,7 +1759,7 @@ function parseCsv(text, delim) {
 function findPokemonByName(name) {
   let p = pokemonDB.find(x => x.name === name);
   if (p) return p;
-  const alt = name.replace(/\(/g, "（").replace(/\)/g, "）").replace(/\s+/g, "");
+  const alt = PKS.normName(name).replace(/\(/g, "（").replace(/\)/g, "）").replace(/\s+/g, "");
   return pokemonDB.find(x => x.name.replace(/\s+/g, "") === alt) || null;
 }
 function importCsvText(text) {
@@ -1768,11 +1779,12 @@ function importCsvText(text) {
     const poke = name ? findPokemonByName(name) : null;
     if (!poke) { if (name) unknownNames.push(name); continue; }
     // 食材の並び：食材2・3が、そのポケモンの食材A/B/Cのどれかを見て、aab・abcなどに直す
-    const pickSlot = (ing, allowC) => {
+    const pickSlot = (ing0, allowC) => {
+      const ing = PKS.normName(ing0);   // ふといながねぎ／おいしいシッポなどの表記ゆれを統一してから比べる
       if (!ing) return "a";
       if (ing === poke.ingredientA) return "a";
       if (ing === poke.ingredientB) return "b";
-      if (allowC && ing === poke.ingredientC) return "c";
+      if (allowC && poke.ingredientC && ing === poke.ingredientC) return "c";
       ingMiss++; return "a";
     };
     const pat = "a" + pickSlot(g("食材2"), false) + pickSlot(g("食材3"), true);
@@ -1783,7 +1795,7 @@ function importCsvText(text) {
       const eff = NATURE_EFFECT[nat];
       if (!eff) unknownNature.add(nat);
       else if (eff.length) {
-        const up = { s: "speedUp", f: "foodUp", k: "skillUp" }[eff[0]], dn = { s: "speedDown", f: "foodDown", k: "skillDown" }[eff[1]];
+        const up = { s: "speedUp", f: "foodUp", k: "skillUp", e: "healUp" }[eff[0]], dn = { s: "speedDown", f: "foodDown", k: "skillDown", e: "healDown" }[eff[1]];
         if (up) nu = up;
         if (dn) nd = dn;
       }
@@ -1796,7 +1808,7 @@ function importCsvText(text) {
       if (SUB_SKILLS.includes(n)) return n;
       return SUB_NAME_MAP[n] || "その他";
     });
-    const raw = { p: poke.name, lv: g("レベル"), sl: g("スキルレベル") || 6, pat, nu, nd, subs, label: g("ニックネーム") };
+    const raw = { p: poke.name, lv: g("レベル"), sl: g("スキルレベル") || 6, pat: PKS.coercePattern(poke, pat), nu, nd, subs, label: g("ニックネーム") };
     const entry = sanitizeSaved(raw);
     if (!entry) continue;
     if (savedPokemon.some(x => sameContent(x, entry))) { dup++; continue; }
@@ -2114,7 +2126,7 @@ function loadEvents() {
   try {
     const o = JSON.parse(localStorage.getItem(EV_KEY) || "null");
     if (o && Array.isArray(o.list)) {
-      eventEffects = o.list.filter(e => EV_KINDS[e.kind]).map(e => ({ kind: e.kind, target: e.target || "all", value: Number(e.value), ing: e.ing || "" }));
+      eventEffects = o.list.filter(e => EV_KINDS[e.kind]).map(e => ({ kind: e.kind, target: e.target || "all", value: Number(e.value), ing: PKS.normName(e.ing || "") }));   // 食材名の表記ゆれ（ふといながねぎ等）を統一して読む
       eventBuffOn = !!o.on;
     }
   } catch (e) { eventEffects = []; }
@@ -2172,7 +2184,7 @@ function loadRecipeLv() {
     if (o) {
       recipeLvMode = o.mode === "each" ? "each" : "uniform";
       recipeLvMap = {};
-      if (o.map && typeof o.map === "object") for (const [k, v] of Object.entries(o.map)) recipeLvMap[k] = clampLv(v);
+      if (o.map && typeof o.map === "object") for (const [k, v] of Object.entries(o.map)) recipeLvMap[PKS.normName(k)] = clampLv(v);
       if (o.uniform != null) { const el = document.getElementById("enRecipeLv"); if (el) el.value = clampLv(o.uniform); }
     }
   } catch (e) { recipeLvMode = "uniform"; recipeLvMap = {}; }
@@ -2302,7 +2314,8 @@ function recipeLvImportText(text) {
   const map = {};
   let added = 0, unknown = 0;
   if (o.map && typeof o.map === "object") {
-    for (const [k, v] of Object.entries(o.map)) {
+    for (const [k0, v] of Object.entries(o.map)) {
+      const k = PKS.normName(k0);
       if (!known.has(k)) { unknown++; continue; }
       map[k] = clampLv(v);
       added++;
@@ -2686,11 +2699,12 @@ function renderOptResult(search, C, set, R, warnings) {
   }
 
   const notes = [
-    "げんきは、チームにいる間10分ごとに1減り、ボックスでは減りません。起床時に回復するのは睡眠中にチームにいたポケモンだけ（睡眠スコア100）という前提です",
+    "げんきは、チームにいる間10分ごとに1減り、ボックスでは減りません。起床時に回復するのは睡眠中にチームにいたポケモンだけ（睡眠スコア100）という前提です。げんき回復量の性格（↑×1.2／↓×0.88）は、睡眠・スキルによる回復に反映しています",
     "げんきの帯ごとの速度倍率は、設定した値（0.45／0.52／0.58／0.66／0で1.0）を使っています",
     "なべ容量は「(基本容量×日曜2倍＋料理パワーアップS)×キャンプチケット1.5倍」で計算し、容量を超える食材数のレシピは作れません。料理パワーアップSは次の料理だけに効き、料理のたびにリセットされます（期待値で計算）",
     "最終エナジーは「(レシピ画面のエナジー＋追加食材の基礎エナジー)×フィールドボーナス×イベントボーナス」で、大成功は2倍（日曜3倍）がかかります。食材の数ボーナスとレシピレベルは、レシピ食材だけにかかります",
-    "回復スキル・料理チャンスS・料理パワーアップS・エナジーチャージ・食材セレクト・きのみバースト系（ばけのかわ・りゅうせいぐん・みかづきのいのり含む）を反映しています。ミミッキュは大成功（3倍）が18%で起きる前提の期待値、ラティオスはドラゴンタイプの種類数とラティアスの編成、クレセリアはエスパータイプの種類数で獲得数が増えます。それ以外のスキル（保留中のゆびをふる・きのみゾーンを含む）は含めていません（ページ下部の一覧を参照）。バリヤード・メタモンは、チームの他のポケモンからランダムにコピーする期待値（スキルレベルは自身の値）で計算しています",
+    "回復スキル・料理チャンスS・料理パワーアップS・エナジーチャージ・食材セレクト・きのみバースト系（ばけのかわ・りゅうせいぐん・みかづきのいのり含む）を反映しています。ミミッキュは大成功（3倍）が18%で起きる前提の期待値、ラティオスはドラゴンタイプの種類数とラティアスの編成、クレセリアはエスパータイプの種類数で獲得数が増えます。それ以外のスキル（保留中のゆびをふる・オールマイティー・きのみゾーンを含む）は含めていません（ページ下部の一覧を参照）。バリヤード・メタモンは、チームの他のポケモンからランダムにコピーする期待値（スキルレベルは自身の値）で計算しています",
+    "スキルの発動率には「天井」（一定回数のお手伝いでスキルが出なければ、次で確定）を反映しています。上限は、スキルとくい・オールが「142000÷元のお手伝い時間（秒）」回（小数点以下は切り捨て）、それ以外が78回です",
     "ごはんは、起床後1時間・7時間・13時間に作る想定です。その時点までに集まった食材（期待値）と週末備蓄の合計が、それまでに使う食材の合計以上になるように、料理を決めています。月曜の朝は、集まった食材が少ないため、備蓄がないと作れないことがあります。最終日（日曜）の夜に集めた食材は、料理に使えません",
     "睡眠中にストックできるスキル発動は、スキルとくい・オールが最大2回、それ以外は最大1回として計算しています（睡眠中もタップする設定のときは制限しません）",
     "編成の探索は、前半は食材が集まる時間を考えない近似、後半は時間を簡易的に考えた評価で行い、上位の候補と最終案を厳しい評価で比べ直しています。そのため、編成は最適とは限りません",
@@ -2986,7 +3000,7 @@ async function loadPokemonDB() {
     text = await res.text();
     const data = JSON.parse(text);
     if (!Array.isArray(data) || !data.length) throw new Error("データが空です");
-    pokemonDB = data;
+    pokemonDB = PKS.normalizeDB(data);   // 食材名・スキル名の表記ゆれの統一、ミュウのメインスキル名の変更
     try { localStorage.setItem(POKEMON_CACHE_KEY, text); } catch (e) { /* 保存できなくても動作は続ける */ }
     return true;
   } catch (e) {
@@ -2996,7 +3010,7 @@ async function loadPokemonDB() {
     let cached = null;
     try { cached = JSON.parse(localStorage.getItem(POKEMON_CACHE_KEY) || "null"); } catch (_) { cached = null; }
     if (Array.isArray(cached) && cached.length) {
-      pokemonDB = cached;
+      pokemonDB = PKS.normalizeDB(cached);
       showDataError(`pokemon_data.json を読み込めませんでした${where}。前回読み込めたデータを使っています。ファイルの内容を確認してください。（${e.message}）`);
     } else {
       pokemonDB = [];
@@ -3013,7 +3027,7 @@ async function loadDB() {
   loadSavedFromStorage();
   renderUnsupportedSkills();
   const nb = document.getElementById("newCardBox");
-  if (nb) nb.innerHTML = `<div class="pks-pokemon-card">${pokemonFormHTML("newcard", null)}</div>`;
+  if (nb) { nb.innerHTML = `<div class="pks-pokemon-card">${pokemonFormHTML("newcard", null)}</div>`; onPokemonChange("newcard"); }
   renderSavedManager();      // 候補の一覧も更新される
   renderEnergySettings();
   restoreResult();
