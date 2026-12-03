@@ -1,11 +1,21 @@
 /* =====================================================================
  * calc.js — 食材シミュレーター（index.html）とエナジー最適化ツール（optimizer.html）の共通部分
+ *  v7.0（2026-12-03）
  *
  *  ・ポケモン1匹の基本性能（お手伝い時間・食材確率・スキル確率・食材スロット・最大所持数・きのみの数）
  *  ・保存ポケモンの検証・読み書き（localStorage）。2つのツールは同じ保存データを使う
  *  ・ミュウの食材／メインスキルの差し替え
+ *  ・名前の表記ゆれの統一（normName / normalizeDB / deepNorm）
+ *  ・食材Cを持たないポケモンの食材配列の制限（patternsFor / coercePattern / refreshPatternSelect）
  *
  *  式を直すときは、このファイルだけを直せば、両方のツールに反映されます。
+ *
+ *  v7.0 の変更点
+ *   - 性格：スキル確率 ↑×1.2／↓×0.8（旧 ×1.1／×0.9）。げんき回復↑×1.2／↓×0.88 を追加
+ *   - スキル確率の「天井」（一定回数発動しないと次で確定）を反映
+ *   - いいキャンプチケットの最大所持数×1.2は、小数点以下を切り上げ
+ *   - 食材Cがnullのポケモンは、食材配列に aac・abc を選べない
+ *   - 食材名・スキル名の表記ゆれを統一。ミュウのメインスキル名を「オールマイティー」に
  * ===================================================================== */
 (function (root) {
   "use strict";
@@ -14,8 +24,8 @@
   /* ---------- 定数 ---------- */
   PKS.SUB_SKILLS   = ["その他","きのみの数S","おてスピM","おてスピS","おてぼ","食材確率M","食材確率S","スキル確率M","スキル確率S","最大所持数アップS","最大所持数アップM","最大所持数アップL"];
   PKS.PATTERNS     = ["aaa","aab","aac","aba","abb","abc"];
-  PKS.NATURES_UP   = [["other","その他（補正なし）"],["speedUp","おてスピ↑"],["foodUp","食材確率↑"],["skillUp","スキル確率↑"]];
-  PKS.NATURES_DOWN = [["other","その他（補正なし）"],["speedDown","おてスピ↓"],["foodDown","食材確率↓"],["skillDown","スキル確率↓"]];
+  PKS.NATURES_UP   = [["other","その他（補正なし）"],["speedUp","おてスピ↑"],["foodUp","食材確率↑"],["skillUp","スキル確率↑"],["healUp","げんき回復↑"]];
+  PKS.NATURES_DOWN = [["other","その他（補正なし）"],["speedDown","おてスピ↓"],["foodDown","食材確率↓"],["skillDown","スキル確率↓"],["healDown","げんき回復↓"]];
   PKS.SUB_IDS      = ["sub10","sub25","sub50","sub70","sub80"];
   PKS.SUB_LABELS   = ["Lv10","Lv25","Lv50","Lv70","Lv80"];
   PKS.SUB_UNLOCK   = [10, 25, 50, 70, 80];
@@ -26,6 +36,89 @@
   PKS.MEW_NAMES = ["ミュウ"];
   PKS.SAVED_KEY = "pks_ing_sim_saved_pokemon_v1";
   PKS.SAVED_MAX = 200;
+
+  // 性格の補正（wiki確認済み 2026-12-03）
+  //  おてつだいスピード：↑でお手伝い時間×0.9／↓で×1.075、食材確率：↑×1.2／↓×0.8
+  //  スキル確率：↑×1.2／↓×0.8、げんき回復量：↑×1.2／↓×0.88
+  PKS.NATURE = { speedUpTime: 0.9, speedDownTime: 1.075, foodUp: 1.2, foodDown: 0.8, skillUp: 1.2, skillDown: 0.8, healUp: 1.2, healDown: 0.88 };
+
+  // スキル確率の天井：一定回数のお手伝いでスキルが発動しないと、次のお手伝いで確定する
+  //  スキルとくい・オール：142000 ÷ 元のお手伝い時間（秒）回（小数点以下は切り捨て）／それ以外：78回
+  PKS.SKILL_CEIL = { skillSpecialistSeconds: 142000, other: 78 };
+
+  /* ---------- 名前の表記ゆれの統一 ---------- */
+  // 食材名：「ふといナガネギ」「おいしいしっぽ」などに統一
+  PKS.NAME_ALIAS = {
+    "ふといながねぎ": "ふといナガネギ", "ふといネギ": "ふといナガネギ", "太いナガネギ": "ふといナガネギ",
+    "おいしいシッポ": "おいしいしっぽ", "おいしいしっポ": "おいしいしっぽ",
+    "あまいみつ": "あまいミツ", "とくせんりんご": "とくせんリンゴ"
+  };
+  // 括弧の前の空白（半角・全角）を消し、別名を正式名に直す。文字列以外はそのまま返す
+  PKS.normName = function (s) {
+    if (typeof s !== "string") return s;
+    const t = s.replace(/[\s\u3000]+(?=[(（])/g, "").trim();
+    return Object.prototype.hasOwnProperty.call(PKS.NAME_ALIAS, t) ? PKS.NAME_ALIAS[t] : t;
+  };
+  // オブジェクト／配列の中の文字列（キーも）を、すべて normName にかける（energy_data.json 用）
+  PKS.deepNorm = function deepNorm(o) {
+    if (typeof o === "string") return PKS.normName(o);
+    if (Array.isArray(o)) { for (let i = 0; i < o.length; i++) o[i] = deepNorm(o[i]); return o; }
+    if (o && typeof o === "object") {
+      for (const k of Object.keys(o)) {
+        const nk = PKS.normName(k), v = deepNorm(o[k]);
+        if (nk !== k) delete o[k];
+        o[nk] = v;
+      }
+    }
+    return o;
+  };
+  // ミュウのメインスキル名（旧名 → 新名）
+  PKS.MEW_SKILL_RENAME = { "ゆびをふる": "オールマイティー" };
+  // pokemon_data.json の中身を正規化する（読み込み直後に1回呼ぶ）
+  PKS.normalizeDB = function (list) {
+    if (!Array.isArray(list)) return list;
+    for (const p of list) {
+      if (!p || typeof p !== "object") continue;
+      for (const k of ["name", "skillType", "ingredientA", "ingredientB", "ingredientC"]) if (typeof p[k] === "string") p[k] = PKS.normName(p[k]);
+      if (Array.isArray(p.skillIngredients)) p.skillIngredients = p.skillIngredients.map(PKS.normName);
+      if (Array.isArray(p.mewIngredients)) p.mewIngredients = p.mewIngredients.map(pool => {
+        const o = {}; for (const [n, c] of Object.entries(pool || {})) o[PKS.normName(n)] = c; return o;
+      });
+      if (p.mewSkills && typeof p.mewSkills === "object") {
+        const o = {};
+        for (const [n, v] of Object.entries(p.mewSkills)) { const nn = PKS.normName(n); o[PKS.MEW_SKILL_RENAME[nn] || nn] = v; }
+        p.mewSkills = o;
+        if (typeof p.skillType === "string" && PKS.MEW_SKILL_RENAME[p.skillType]) p.skillType = PKS.MEW_SKILL_RENAME[p.skillType];
+      }
+    }
+    return list;
+  };
+
+  /* ---------- 食材配列（食材Cを持たないポケモンは、aac・abc を選べない）---------- */
+  PKS.hasC = function (pokemon) { return !!(pokemon && pokemon.ingredientC); };
+  PKS.patternsFor = function (pokemon) {
+    return PKS.hasC(pokemon) ? PKS.PATTERNS.slice() : PKS.PATTERNS.filter(x => !x.includes("c"));
+  };
+  // 使えない配列は、cをbに読み替える（aac→aab、abc→abb）
+  PKS.coercePattern = function (pokemon, pat) {
+    if (!PKS.PATTERNS.includes(pat)) pat = "aab";
+    return PKS.hasC(pokemon) ? pat : pat.replace(/c/g, "b");
+  };
+  // 画面の「食材配列」の選択肢を、選んだポケモンに合わせる（使えない配列は無効にして隠す）
+  PKS.refreshPatternSelect = function (pre, db) {
+    const doc = root.document;
+    if (!doc) return;
+    const pSel = doc.getElementById(pre + "_p"), patSel = doc.getElementById(pre + "_pat");
+    if (!pSel || !patSel) return;
+    let list = db;
+    if (!Array.isArray(list)) { try { list = pokemonDB; } catch (e) { list = null; } }   // 各ページのグローバル変数 pokemonDB
+    if (!Array.isArray(list)) return;
+    const pk = list.find(x => x.name === pSel.value);
+    if (!pk) return;
+    const ok = new Set(PKS.patternsFor(pk));
+    for (const o of patSel.options) { const bad = !ok.has(o.value); o.disabled = bad; o.hidden = bad; }
+    if (!ok.has(patSel.value)) patSel.value = PKS.coercePattern(pk, patSel.value);
+  };
 
   /* ---------- 小物 ---------- */
   PKS.esc = function (s) {
@@ -55,8 +148,9 @@
     let sl = Math.round(Number(raw.sl));
     if (!Number.isFinite(sl)) sl = 6;
     sl = Math.min(7, Math.max(1, sl));
-    const sk = typeof raw.sk === "string" ? raw.sk.trim().slice(0, 40) : "";
-    const mi = Array.isArray(raw.mi) ? [0, 1, 2].map(i => String(raw.mi[i] ?? "").trim().slice(0, 20)) : [];
+    let sk = typeof raw.sk === "string" ? PKS.normName(raw.sk.trim().slice(0, 40)) : "";
+    if (sk && PKS.MEW_NAMES.includes(p) && PKS.MEW_SKILL_RENAME[sk]) sk = PKS.MEW_SKILL_RENAME[sk];   // 旧データ：ミュウの「ゆびをふる」→「オールマイティー」
+    const mi = Array.isArray(raw.mi) ? [0, 1, 2].map(i => PKS.normName(String(raw.mi[i] ?? "").trim().slice(0, 20))) : [];
     const out = { id, label, p, lv, pat, nu, nd, subs, sl };
     if (sk) out.sk = sk;
     if (mi.some(Boolean)) out.mi = mi;
@@ -119,17 +213,21 @@
    *          camp=いいキャンプチケット使用／timeMult=お手伝い時間の倍率（EXなど）／ingPlus=食材獲得数の追加
    *          invPlus=最大所持数の追加／skillRateMult=スキル確率の倍率／extraPerHelp=1回のお手伝いで追加で拾う食材数
    * 返り値：baseTime=げんき・おてスピ補正前のお手伝い時間（秒）。実際の間隔=baseTime×(1−おてスピ)×げんき倍率
+   *         skillRate=天井を考慮した、1回のお手伝いあたりの実質のスキル発動率（skillRateRaw=天井を考慮する前の確率）
+   *         healMult=性格によるげんき回復量の倍率
    */
   PKS.pokemonStats = function (pokemon, saved, opt) {
     opt = opt || {};
-    const level = saved.lv, subs = saved.subs, pattern = saved.pat;
+    const NT = PKS.NATURE;
+    const level = saved.lv, subs = saved.subs;
+    const pattern = PKS.coercePattern(pokemon, saved.pat);   // 食材Cがないポケモンは、cをbに読み替える
     const act = subs.filter((_, i) => level >= PKS.SUB_UNLOCK[i]);
     const cnt = s => act.filter(x => x === s).length;
 
     // お手伝い時間
     let tf = 1.0;
-    if (saved.nu === "speedUp") tf *= 0.9;
-    if (saved.nd === "speedDown") tf *= 1.075;
+    if (saved.nu === "speedUp") tf *= NT.speedUpTime;
+    if (saved.nd === "speedDown") tf *= NT.speedDownTime;
     const levelCoef = 1 - (level - 1) * PKS.LEVEL_TIME_COEF;
     const campCoef = opt.camp ? (1 / (opt.campSpeed || PKS.CAMP.speed)) : 1.0;
     const baseTime = pokemon.helpTime * levelCoef * tf * campCoef * (opt.timeMult ?? 1);
@@ -139,16 +237,28 @@
     // 食材確率（基礎×(1＋サブスキル加算)×性格）
     let fr = (pokemon.ingredientFindRate ?? 0) / 100;
     fr *= (1 + 0.36 * cnt("食材確率M") + 0.18 * cnt("食材確率S"));
-    if (saved.nu === "foodUp") fr *= 1.2;
-    if (saved.nd === "foodDown") fr *= 0.8;
+    if (saved.nu === "foodUp") fr *= NT.foodUp;
+    if (saved.nd === "foodDown") fr *= NT.foodDown;
     fr = Math.max(0, Math.min(1, fr));
 
     // スキル確率
-    let skillRate = (pokemon.skillRate ?? 0) / 100;
-    skillRate *= (1 + 0.36 * cnt("スキル確率M") + 0.18 * cnt("スキル確率S"));
-    if (saved.nu === "skillUp") skillRate *= 1.1;
-    if (saved.nd === "skillDown") skillRate *= 0.9;
-    skillRate = Math.max(0, skillRate * (opt.skillRateMult ?? 1));
+    let skillRateRaw = (pokemon.skillRate ?? 0) / 100;
+    skillRateRaw *= (1 + 0.36 * cnt("スキル確率M") + 0.18 * cnt("スキル確率S"));
+    if (saved.nu === "skillUp") skillRateRaw *= NT.skillUp;
+    if (saved.nd === "skillDown") skillRateRaw *= NT.skillDown;
+    skillRateRaw = Math.max(0, skillRateRaw * (opt.skillRateMult ?? 1));
+
+    // スキル確率の天井：N回のお手伝いでスキルが出なければ、次のお手伝いで確定する。
+    // 発動から次の発動までのお手伝い回数の期待値は (1−(1−p)^N)/p なので、1回あたりの実質の発動率は p/(1−(1−p)^N)
+    const isSkillType = pokemon.category === "スキル" || pokemon.category === "オール" || pokemon.category === "All";
+    const ceilN = isSkillType && pokemon.helpTime > 0
+      ? Math.max(1, Math.floor(PKS.SKILL_CEIL.skillSpecialistSeconds / pokemon.helpTime))
+      : PKS.SKILL_CEIL.other;
+    const q = Math.min(1, skillRateRaw);
+    const skillRate = q > 0 ? q / (1 - Math.pow(1 - q, ceilN)) : 0;
+
+    // げんき回復量（性格）
+    const healMult = (saved.nu === "healUp" ? NT.healUp : 1) * (saved.nd === "healDown" ? NT.healDown : 1);
 
     // 食材スロット（Lv30で2枠目、Lv60で3枠目が解放）。sp=スロットの配分（解放済みの枠で等分）
     const slots = level < 30 ? [1] : level < 60 ? [1, 2] : [1, 2, 3];
@@ -181,13 +291,35 @@
     // きのみの数・最大所持数・満タンまでのお手伝い回数
     const bp = (pokemon.berryCount ?? (pokemon.category === "きのみ" ? 2 : 1)) + cnt("きのみの数S");   // berryCount：きのみの数を個別に指定するポケモン（ミュウなど）
     const invMult = opt.camp ? (opt.campInv || PKS.CAMP.inventory) : 1;
+    // いいキャンプチケットの最大所持数は、小数点以下を切り上げ（浮動小数点の誤差で1個増えないよう、1e-9を引いてから切り上げる）
     const maxInv = (pokemon.maxInventory != null)
-      ? Math.round((pokemon.maxInventory + cnt("最大所持数アップS") * 6 + cnt("最大所持数アップM") * 12 + cnt("最大所持数アップL") * 18 + (opt.invPlus || 0)) * invMult) : null;
+      ? Math.ceil((pokemon.maxInventory + cnt("最大所持数アップS") * 6 + cnt("最大所持数アップM") * 12 + cnt("最大所持数アップL") * 18 + (opt.invPlus || 0)) * invMult - 1e-9) : null;
     const avgPerHelp = (1 - fr) * bp + fr * avgIng + (opt.extraPerHelp || 0);
     const helpsUntilFull = (maxInv && maxInv > 0 && avgPerHelp > 0) ? maxInv / avgPerHelp : Infinity;
 
-    return { level, cnt, baseTime, ownSpeed, otebo, fr, skillRate, slotIng, ingList, avgIng, bp, maxInv, avgPerHelp, helpsUntilFull };
+    return { level, cnt, baseTime, ownSpeed, otebo, fr, skillRate, skillRateRaw, skillCeil: ceilN, healMult, slotIng, ingList, avgIng, bp, maxInv, avgPerHelp, helpsUntilFull };
   };
+
+  /* ---------- 画面側のフック（index.html・optimizer.html 共通）---------- */
+  // ポケモンを選び直したとき・カードが追加されたときに、食材配列の選択肢を自動で整える
+  if (root.document) {
+    root.document.addEventListener("change", e => {
+      const t = e.target;
+      if (t && t.tagName === "SELECT" && typeof t.id === "string" && /_p$/.test(t.id)) PKS.refreshPatternSelect(t.id.slice(0, -2));
+    });
+    const startObserver = () => {
+      if (!root.MutationObserver || !root.document.body) return;
+      new root.MutationObserver(muts => {
+        for (const m of muts) for (const n of m.addedNodes) {
+          if (n.nodeType !== 1) continue;
+          const sels = (n.matches && n.matches("select[id$='_pat']")) ? [n] : (n.querySelectorAll ? [...n.querySelectorAll("select[id$='_pat']")] : []);
+          sels.forEach(s => PKS.refreshPatternSelect(s.id.slice(0, -4)));
+        }
+      }).observe(root.document.body, { childList: true, subtree: true });
+    };
+    if (root.document.readyState === "loading") root.document.addEventListener("DOMContentLoaded", startObserver);
+    else startObserver();
+  }
 
   if (typeof module !== "undefined" && module.exports) module.exports = PKS;
   else root.PKS = PKS;
