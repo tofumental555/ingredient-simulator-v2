@@ -441,7 +441,7 @@
   <div class="pks-panel-title">🎫 前提の設定</div>
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
     <div><div style="font-size:13px;font-weight:700;color:var(--pks-text);">いいキャンプチケットを使う</div>
-      <div style="font-size:11px;color:var(--pks-text-dim);margin-top:2px;">お手伝いスピード×1.2・最大所持数×1.2・なべ容量×1.5</div></div>
+      <div style="font-size:11px;color:var(--pks-text-dim);margin-top:2px;">お手伝いスピード×1.2・最大所持数×1.2（小数点以下は切り上げ）・なべ容量×1.5</div></div>
     <div class="pks-toggle-wrap" onclick="toggleCamp()" id="campToggleWrap"><div class="pks-toggle"></div></div>
   </div>
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0;">
@@ -585,7 +585,7 @@
 
 <div class="pks-panel" id="addPanel">
   <div class="pks-panel-title">➕ ポケモンを追加・編集</div>
-  <p class="pks-note">ポケモン・レベル・食材配列・スキルレベル（性格・サブスキルは「性格・サブスキルを設定」を開いて入力）を決めて「💾 保存」を押すと、候補に追加されます。同じ保存名で保存すると上書きされます。</p>
+  <p class="pks-note">ポケモン・レベル・食材配列・スキルレベル（性格・サブスキルは「性格・サブスキルを設定」を開いて入力）を決めて「💾 保存」を押すと、候補に追加されます。同じ保存名で保存すると上書きされます。食材C（3枠目）を持たないポケモンは、食材配列に aac・abc を選べません。</p>
   <div id="newCardBox"></div>
 </div>
 
@@ -651,6 +651,8 @@
   ・ 1週間（月曜はじまり）を、朝〜昼・昼〜夜・睡眠中の3つの時間帯に分け、時間帯ごとに編成を入れ替えられるものとして、エナジーが最大になる編成を探します<br>
   ・ げんきは、チームにいる間10分ごとに1減ります（ボックスでは減りません）。起床時に回復するのは、睡眠中にチームにいたポケモンだけです（睡眠スコア100）<br>
   ・ げんきの帯でお手伝い時間が変わります（150〜81：×0.45／80〜61：×0.52／60〜41：×0.58／40〜1：×0.66／0：×1.0）。げんきチャージ・げんきオール・げんきエールで回復し、上限は150です<br>
+  ・ 性格の補正：おてスピ↑＝お手伝い時間×0.9／↓＝×1.075、食材確率↑×1.2／↓×0.8、スキル確率↑×1.2／↓×0.8、げんき回復量↑×1.2／↓×0.88（睡眠・スキルによる回復量にかかります）<br>
+  ・ スキル確率には「天井」があります。一定回数のお手伝いでスキルが出ないと、次のお手伝いで必ず発動します（上限：スキルとくい・オールは 142000÷元のお手伝い時間（秒）回、それ以外は78回）。計算では、天井を考慮した実質の発動率を使います<br>
   ・ 料理チャンスSは大成功が出るまで積み上がります（合計の上限は月〜土が80%、日曜が100%）。大成功が出ると基本の率（月〜土10%、日曜30%）に戻ります。日曜は大成功が3倍です<br>
   ・ なべ容量を超える食材数のレシピは作れません。日曜は容量が2倍、いいキャンプチケットで1.5倍、料理パワーアップSで次の料理だけ増えます<br>
   ・ 料理は、起床後1・7・13時間に作る想定で、その時点までに集まった食材（と週末備蓄）だけで作れるように決めます。日曜の夜に集めた食材は使えません<br>
@@ -663,17 +665,17 @@
   ・ バリヤード・メタモンは、チームの他のポケモンからランダムに1体のスキルをコピーする期待値で計算します（効果はバリヤード・メタモン自身のスキルレベルで計算）。コピー元が下の「含まれないスキル」だった場合は、効果なしとして扱います<br>
   ・ <b style="color:var(--pks-star);">エナジー計算に含まれないスキル</b>があります。次のスキルを持つポケモンは、実際よりも弱く評価されます。今後、すべてのスキルを順次反映する予定です<br>
   <div id="unsupportedSkills" style="margin:6px 0 8px 12px;"></div>
-  <div style="margin:0 0 8px 12px;color:var(--pks-star);font-weight:700;">※ ゆびをふる（ピクシー・トゲキッス）と、きのみゾーン（サイコブレイク・ミュウツー）は、仕様を調査中のため、現在エナジー計算に含まれていません。これらのポケモンは実際より弱く評価されます。</div>
+  <div style="margin:0 0 8px 12px;color:var(--pks-star);font-weight:700;">※ ゆびをふる（ピクシー・トゲキッス）・オールマイティー（ミュウ。メインスキルを別のスキルに選んだ場合は、そのスキルで計算）・きのみゾーン（サイコブレイク・ミュウツー）は、仕様を調査中のため、現在エナジー計算に含まれていません。これらのポケモンは実際より弱く評価されます。</div>
   ・ 結果は目安です。実際のゲームとは差が出る場合があります
 </div>
 
 </div>
 
-<p class="pks-footnote">豆腐メンタルパパのポケモンスリープ攻略ツール<br><span id="verStamp">ver. 2026-11-29 エナジー最適化ツール v6.8</span></p>
+<p class="pks-footnote">豆腐メンタルパパのポケモンスリープ攻略ツール<br><span id="verStamp">ver. 2026-12-03 エナジー最適化ツール v7.0</span></p>
 </div>
 
-<script src="calc.js?v=1.0"></script>
-<script src="optimizer.js?v=6.8"></script>
+<script src="calc.js?v=7.0"></script>
+<script src="optimizer.js?v=7.0"></script>
 
 </body>
 </html>
