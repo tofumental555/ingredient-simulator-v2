@@ -17,7 +17,7 @@ const SLOT_CONFIG = [
 
 
 const TEAM_SIZE = 5;               // 編成枠は5固定
-const OPT_VERSION = "v7.2 結果に1日のお手伝い回数・きのみ確率・食材確率・きのみ1個あたりエナジーを追加（2026-12-03）";   // アップロードの確認用。コードを更新するたびに書き換える
+const OPT_VERSION = "v7.3 1日フル稼働の目安に、自分のおてぼを反映（2026-12-03）";   // アップロードの確認用。コードを更新するたびに書き換える
 // 料理優先モード：食材数がこの数以上の料理を作れた食事に、ボーナス点を足して探索する（ボーナスは探索用の点で、表示するエナジーには入れない）
 const PRIO_MIN_COUNT = 100;
 const PRIO_BONUS = 1e6;
@@ -2556,10 +2556,10 @@ function roundToSum(vals) {
 }
 /* ===== 1日フル稼働した場合の1匹あたりの目安（結果の「ポケモン別」に表示）===== */
 // 前提：1日（起床15.5時間＋睡眠8.5時間）ずっとチームにいて、げんきは常に81以上（お手伝い時間×0.45）。
-// 自分以外のポケモンの効果（おてぼ・おてつだいブースト／サポートなどの即完了）は無視する。自分のおてスピだけ反映する。
+// 自分以外のポケモンの効果（おてぼ・おてつだいブースト／サポートなどの即完了）は無視する。自分のおてスピ・おてぼは反映する。
 // きのみ＝お手伝いで拾うきのみのエナジー（きのみバースト等のスキル分は含まない）、食材＝お手伝いで拾う食材の数（スキルで得る食材は含まない）
 function dailyStats(c) {
-  const interval = c.base0 * (1 - Math.min(c.ownSpeed, 0.35)) * genkiMult(150);
+  const interval = c.base0 * (1 - Math.min(c.ownSpeed + c.otebo, 0.35)) * genkiMult(150);   // 自分のおてぼ（チーム全員にかかるので自分にも効く）も反映
   const awake = 15.5 * 3600 / interval, sleep = 8.5 * 3600 / interval;
   const sleepIng = (!sleepTap && c.helpsUntilFull < Infinity) ? Math.min(sleep, c.helpsUntilFull) : sleep;   // 睡眠中にタップしないと、所持数が満タンで食材を取れない
   const helps = awake + sleep, ingHelps = awake + sleepIng;
@@ -2698,7 +2698,7 @@ function renderOptResult(search, C, set, R, warnings) {
         <div class="pks-pb-row"><span class="pks-pb-ing">1日フル稼働：食材数</span><span class="pks-pb-val">${d.ing.toFixed(1)}個</span></div>
         <div class="pks-pb-row"><span class="pks-pb-ing">1日フル稼働：スキル回数</span><span class="pks-pb-val">${d.trig.toFixed(2)}回</span></div></div>`; })()}
     </div>`).join("");
-  html += `<p class="pks-note" style="margin:6px 0 0;">「1日フル稼働」は、1日ずっと編成され、げんきが常に81以上（お手伝い時間×0.45）だった場合の目安です。自分以外のポケモンの効果（おてぼ・おてつだいの即完了など）は無視し、自分のおてスピだけ反映しています。きのみはお手伝いで拾う分（きのみバーストは含まない）、食材はお手伝いで拾う分（スキルで得る食材は含まない）、スキル回数は天井・睡眠中の上限を反映しています。</p>`;
+  html += `<p class="pks-note" style="margin:6px 0 0;">「1日フル稼働」は、1日ずっと編成され、げんきが常に81以上（お手伝い時間×0.45）だった場合の目安です。自分以外のポケモンの効果（おてぼ・おてつだいの即完了など）は無視し、自分のおてスピ・おてぼは反映しています。きのみはお手伝いで拾う分（きのみバーストは含まない）、食材はお手伝いで拾う分（スキルで得る食材は含まない）、スキル回数は天井・睡眠中の上限を反映しています。</p>`;
 
   {
     const RR = dish.R, P = dish.P;
