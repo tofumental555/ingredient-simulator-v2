@@ -17,7 +17,7 @@ const SLOT_CONFIG = [
 
 
 const TEAM_SIZE = 5;               // 編成枠は5固定
-const OPT_VERSION = "v7.1 結果に1日フル稼働の目安（きのみエナジー・食材数・スキル回数）を追加（2026-12-03）";   // アップロードの確認用。コードを更新するたびに書き換える
+const OPT_VERSION = "v7.2 結果に1日のお手伝い回数・きのみ確率・食材確率・きのみ1個あたりエナジーを追加（2026-12-03）";   // アップロードの確認用。コードを更新するたびに書き換える
 // 料理優先モード：食材数がこの数以上の料理を作れた食事に、ボーナス点を足して探索する（ボーナスは探索用の点で、表示するエナジーには入れない）
 const PRIO_MIN_COUNT = 100;
 const PRIO_BONUS = 1e6;
@@ -2690,6 +2690,10 @@ function renderOptResult(search, C, set, R, warnings) {
       <div class="pks-pb-row"><span class="pks-pb-ing">編成中の平均げんき</span><span class="pks-pb-val">${r.e.toFixed(0)}</span></div>
       <div class="pks-pb-row"><span class="pks-pb-ing">お手伝い回数</span><span class="pks-pb-val">${Math.round(r.n)}回</span></div>
       ${(() => { const d = dailyStats(r.c); return `<div style="border-top:1px solid rgba(169,142,232,0.12);margin-top:4px;padding-top:4px;">
+        <div class="pks-pb-row"><span class="pks-pb-ing">1日フル稼働：お手伝い回数</span><span class="pks-pb-val">${d.helps.toFixed(1)}回</span></div>
+        <div class="pks-pb-row"><span class="pks-pb-ing">お手伝い時のきのみ確率</span><span class="pks-pb-val">${((1 - r.c.fr) * 100).toFixed(1)}%</span></div>
+        <div class="pks-pb-row"><span class="pks-pb-ing">お手伝い時の食材確率</span><span class="pks-pb-val">${(r.c.fr * 100).toFixed(1)}%</span></div>
+        <div class="pks-pb-row"><span class="pks-pb-ing">きのみ1個あたりのエナジー</span><span class="pks-pb-val">${fmtE(r.c.perBerry)}</span></div>
         <div class="pks-pb-row"><span class="pks-pb-ing">1日フル稼働：きのみエナジー</span><span class="pks-pb-val">${fmtE(d.berryE)}</span></div>
         <div class="pks-pb-row"><span class="pks-pb-ing">1日フル稼働：食材数</span><span class="pks-pb-val">${d.ing.toFixed(1)}個</span></div>
         <div class="pks-pb-row"><span class="pks-pb-ing">1日フル稼働：スキル回数</span><span class="pks-pb-val">${d.trig.toFixed(2)}回</span></div></div>`; })()}
