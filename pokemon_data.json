@@ -2045,6 +2045,26 @@
     "3c": 2,
     "maxInventory": 19
   },
+    {
+    "name": "タマザラシ(ホリデー)",
+    "no": 364,
+    "helpTime": 3300,
+    "ingredientFindRate": 21.4,
+    "skillRate": 5.0,
+    "skillType": "料理チャンスS",
+    "type": "こおり",
+    "category": "スキル",
+    "ingredientA": "ピュアなオイル",
+    "ingredientB": "マメミート",
+    "ingredientC": "あったかジンジャー",
+    "1a": 1,
+    "2a": 2,
+    "2b": 3,
+    "3a": 4,
+    "3b": 4,
+    "3c": 4,
+    "maxInventory": 20
+  },
   {
     "name": "パンプジン（こだましゅ）",
     "no": 711,
