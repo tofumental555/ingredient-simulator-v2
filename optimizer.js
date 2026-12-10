@@ -17,9 +17,9 @@ const SLOT_CONFIG = [
 
 
 const TEAM_SIZE = 5;               // 編成枠は5固定
-const OPT_VERSION = "v7.3 1日フル稼働の目安に、自分のおてぼを反映（2026-12-03）";   // アップロードの確認用。コードを更新するたびに書き換える
+const OPT_VERSION = "v8.0 鍋拡張の交代はスキルとくいのみ・週の記録（実績の保存）・アクセス解析・ヒスイウインディ対応（2026-12-09）";   // アップロードの確認用。コードを更新するたびに書き換える
 // 料理優先モード：食材数がこの数以上の料理を作れた食事に、ボーナス点を足して探索する（ボーナスは探索用の点で、表示するエナジーには入れない）
-const PRIO_MIN_COUNT = 100;
+const PRIO_MIN_COUNT = 95;
 const PRIO_BONUS = 1e6;
 function prioBonus(set, r) { return set.priority === "cook" && r.count >= PRIO_MIN_COUNT ? PRIO_BONUS : 0; }
 
@@ -30,7 +30,7 @@ function prioBonus(set, r) { return set.priority === "cook" && r.count >= PRIO_M
 //  ・チームにいる間はげんきが10分ごとに1減る（ボックス内は減らない）
 //  ・起床時に回復するのは「睡眠中にチームにいたポケモン」だけ（睡眠スコア100→げんき100）
 //  ・げんきの帯でお手伝い時間が変わる。回復スキル・料理チャンスS・料理パワーアップS・エナジーチャージ・食材セレクト・きのみバースト系を反映
-const ENERGY_JSON_URL = "https://simulator.tofumentalpapa.com/energy_data.json";
+const ENERGY_JSON_URL = "energy_data.json";   // このページと同じ場所のファイルを読む（テスト環境でも、そこに置いたJSONが使われる）
 const LANG = "jp";                 // 英語版は "en"
 let ENERGY = null;
 let ING_NAMES = [], ING_BASE = [], ING_BY_LANG = {}, ING_BY_JP = {}, KN = 0, TYPE_NAMES = [];
@@ -61,6 +61,45 @@ const DEFAULT_BB = {
   }
 };
 const GIFT_VALUES = [4, 6, 8, 10, 12, 15, 17];   // プレゼント（デリバード）Lv1〜7。Lv7は17個（2026-12-03に16→17へ修正）
+/* ===== v7.4 追加：ナイトメア（ダークライ）・マジカルフレイム（ムウマージ）・伝説/幻の同時編成ルール ===== */
+// ナイトメア：カビゴンのエナジーをN増やす（エナジーチャージMの派生）。同時に、チームのあくタイプ以外のポケモンのげんきが12下がる（スキルレベルによらず固定）
+const NO_SLEEP_WAKE_HEAL = 5;   // ボックスにいるときの起床時の回復量（睡眠による回復なしのときは、睡眠チームも同じ）
+const NIGHTMARE = { jp: "ナイトメア", energy: [2640, 3753, 5178, 7149, 9870, 13638, 18515], genkiDown: 12, immuneType: "あく" };
+// マジカルフレイム（料理アドバンスS）：なべ容量の拡張（料理パワーアップSと同じ値）＋料理の大成功率アップ（料理チャンスSの約半分。Lv7は+5%）
+const MAGICAL_FLAME_PREFIX = "マジカルフレイム";
+const MAGICAL_FLAME_GREAT_LV7 = 0.05;
+// ものまね・へんしん（バリヤード・メタモン）でコピーできないスキル
+const NO_COPY_SKILLS = ["ナイトメア", "いやしのはどう", "りゅうせいぐん", "サイコブレイク"];
+// 伝説・幻ポケモンは、同時に編成できない（ラティアスとラティオスの2体だけは、同時に編成できる）
+const LEGEND_NAMES = ["エンテイ", "ライコウ", "スイクン", "ダークライ", "クレセリア", "ミュウ", "ミュウツー", "ラティアス", "ラティオス"];
+function teamOk(team, C) {
+  const leg = [];
+  for (const i of team) if (LEGEND_NAMES.includes(C[i].name)) leg.push(C[i].name);
+  if (leg.length <= 1) return true;
+  return leg.length === 2 && leg.includes("ラティアス") && leg.includes("ラティオス");
+}
+function schedOk(sched, C) {
+  for (const blk of sched) if (!teamOk(blk, C)) return false;
+  return true;
+}
+// 候補の中から、同時に編成できる最大の人数（上限size）
+function maxValidTeamSize(C, size) {
+  let nonLeg = 0; const names = new Set();
+  for (const c of C) { if (LEGEND_NAMES.includes(c.name)) names.add(c.name); else nonLeg++; }
+  const legMax = names.size === 0 ? 0 : (names.has("ラティアス") && names.has("ラティオス") ? 2 : 1);
+  return Math.min(size, nonLeg + legMax);
+}
+// ルールを守った初期の編成（order=候補の番号を並べた順）。伝説・幻でないポケモンを先に入れ、足りなければ伝説・幻を入れる
+function makeValidTeam(order, C, size) {
+  const nonLeg = order.filter(i => !LEGEND_NAMES.includes(C[i].name));
+  let leg = order.filter(i => LEGEND_NAMES.includes(C[i].name));
+  const la = leg.find(i => C[i].name === "ラティアス"), lo = leg.find(i => C[i].name === "ラティオス");
+  if (la !== undefined && lo !== undefined) leg = [la, lo].concat(leg.filter(i => i !== la && i !== lo));
+  const team = nonLeg.slice(0, size);
+  for (const i of leg) { if (team.length >= size) break; if (teamOk(team.concat([i]), C)) team.push(i); }
+  return team;
+}
+
 const DEFAULT_INGGET = {   // 食材ゲットS：ランダムな食材を獲得（リサーチノートに記録済みの食材から）
   jp: "食材ゲットS", en: "Ingredient Magnet S",
   values: [6, 8, 11, 14, 17, 21, 24],
@@ -103,6 +142,11 @@ const DEFAULT_HELPSUPPORT = {  // おてつだいサポートS：チームのラ
   jp: "おてつだいサポートS", en: "Helper Boost S",
   values: [6, 7, 8, 9, 10, 11, 12]
 };
+const DEFAULT_HELPCOVER = {   // おてつだいカバーS（ウインディ（ヒスイのすがた））：ランダムな1匹のおてつだいをN回すぐに完了＋その1匹へのスキル発動ボーナスの抽選K回
+  jp: "おてつだいカバーS", en: "Helper Cover S",
+  helps: [3, 3, 4, 4, 5, 6, 7],
+  lots:  [1, 2, 2, 3, 4, 5, 6]
+};
 const DEFAULT_HEALPULSE = {   // いやしのはどう（ラティアス）：ランダムな2匹のげんき回復＋おてつだい即完了
   jp: "いやしのはどう", en: "Healing Pulse",
   heal: [6, 8, 10, 13, 17, 22],
@@ -126,6 +170,7 @@ function ensureEnergyDefaults() {
   if (!ENERGY.skillEnergy.stockpile) ENERGY.skillEnergy.stockpile = DEFAULT_STOCKPILE;
   if (!ENERGY.skillEnergy.helpBoost) ENERGY.skillEnergy.helpBoost = DEFAULT_HELPBOOST;
   if (!ENERGY.skillEnergy.helpSupport) ENERGY.skillEnergy.helpSupport = DEFAULT_HELPSUPPORT;
+  if (!ENERGY.skillEnergy.helpCover) ENERGY.skillEnergy.helpCover = DEFAULT_HELPCOVER;
   if (!ENERGY.genki.skills.healingPulse) ENERGY.genki.skills.healingPulse = DEFAULT_HEALPULSE;
 }
 
@@ -179,7 +224,7 @@ function buildSteps() {
         else meal = d < 6 ? 3 * (d + 1) : -1;
         let cookK = -1;
         for (let k = 0; k < MEAL_T.length; k++) if (MEAL_T[k] >= start - 1e-9 && MEAL_T[k] < start + dt - 1e-9) cookK = k;
-        STEP_LIST.push({ d, bi, dt, sleep: b.sleep, meal, cookK, first: s === 0 });
+        STEP_LIST.push({ d, bi, dt, sleep: b.sleep, meal, cookK, first: s === 0, hIn: s * dt });
       }
       t0 += b.len;
     });
@@ -249,6 +294,8 @@ function detectSkillKind(p) {
   const t = p.skillType;
   if (t && t.includes("スキルコピー")) return "copy";                            // バリヤード（ものまね）・メタモン（へんしん）
   if (p.skillIngredients && p.skillIngredients.length > 0 && p.skillIngCount > 0) return "ingsel";
+  if (t === NIGHTMARE.jp) return "nightmare";                                    // ダークライ
+  if (t && t.startsWith(MAGICAL_FLAME_PREFIX)) return "advance";                // ムウマージ（料理アドバンスS）
   const HP = G.healingPulse, IG = SE.ingGet;
   if (HP && t === HP[LANG]) return "heal2";                                     // ラティアス
   if (IG && t === IG[LANG]) {                                                   // 食材ゲットS（標準／プラス／プレゼント）
@@ -257,6 +304,7 @@ function detectSkillKind(p) {
     return "ingGet";
   }
   if (SE.cookAssist && t === SE.cookAssist[LANG]) return "assist";              // ヘラクロス
+  if (SE.helpCover && t === SE.helpCover[LANG]) return "cover";                 // ウインディ（ヒスイのすがた）
   if (SE.helpBoost && t.startsWith(SE.helpBoost.prefix)) return "boost";        // ライコウ・エンテイ・スイクン
   if (SE.stockpile && t === SE.stockpile[LANG]) return "stock";                 // フワライド
   if (SE.helpSupport && t === SE.helpSupport[LANG]) return "helpSup";           // ウインディ・エルレイドなど
@@ -289,6 +337,13 @@ function skillParams(pokemon, kind0, L, m) {
       for (const nm of pokemon.skillIngredients) { const idx = ING_BY_LANG[nm]; if (idx !== undefined) P.ingSel.push([idx, per]); }
       break;
     }
+    case "nightmare": P.val = NIGHTMARE.energy[lv7 - 1]; break;
+    case "advance": {   // マジカルフレイム：なべ容量は料理パワーアップSと同じ。大成功率は料理チャンスSの半分（Lv7は5%）
+      P.val = PW.powerup.values[lv7 - 1];
+      const cc = ENERGY.cookingChance.valuesPercent;
+      P.great = lv7 >= 7 ? MAGICAL_FLAME_GREAT_LV7 : (cc[Math.min(lv7, cc.length) - 1] / 100) * 0.5;
+      break;
+    }
     case "ingGet": P.val = SE.ingGet.values[lv7 - 1]; break;
     case "gift": P.val = SE.ingGet.giftValues[lv7 - 1]; break;
     case "plus": {
@@ -298,6 +353,7 @@ function skillParams(pokemon, kind0, L, m) {
     }
     case "assist": P.val = SE.cookAssist.ing[lv7 - 1]; P.great = SE.cookAssist.greatPercent[lv7 - 1] / 100; break;
     case "helpSup": P.val = SE.helpSupport.values[lv7 - 1]; break;
+    case "cover": P.val = SE.helpCover.helps[lv7 - 1]; P.lot = SE.helpCover.lots[lv7 - 1]; break;
     case "boost": {   // おてつだいブースト：スキル名の（タイプ）で、チームの同タイプの異なる種類数を数える
       const m2 = t.match(/[(（]([^)）]+)[)）]/);
       P.boostType = m2 ? m2[1] : "";
@@ -353,6 +409,7 @@ function skillParams(pokemon, kind0, L, m) {
 function prepCandidate(saved, set) {
   let pokemon = pokemonDB.find(p => p.name === saved.p);
   if (!pokemon) return null;
+  if (!(pokemon.helpTime > 0)) return null;   // お手伝い時間が未登録のポケモン（データ未確定）は計算に使えない
   ({ pokemon, saved } = PKS.resolvePokemon(pokemon, saved));   // ミュウ：選んだ食材・メインスキルに差し替える
   const m = modsFor(pokemon, set);
   // 追加で拾う食材（1回のお手伝いごと）
@@ -388,11 +445,16 @@ function prepCandidate(saved, set) {
 
   const bBase = berryBaseOf(pokemon.type);
   const perBerry = bBase > 0 ? berryEnergyEach(bBase, level, set.field, m.favMult) : 0;
+  // 交代要員としての強さの目安（1時間あたりの、お手伝いで得るきのみ・食材のエナジー。げんき81以上・自分のおてスピのみ）
+  const hph = 3600 / (base0 * (1 - Math.min(cnt("おてスピM") * 0.14 + cnt("おてスピS") * 0.07, 0.35)) * 0.45);
+  const soloVal = hph * ((1 - fr) * bp * perBerry + fr * ingList.reduce((a, x) => a + x[1] * ING_BASE[x[0]], 0));
   return {
+    isPot: kind === "pot" || kind === "advance", soloVal,
+    potSwappable: (kind === "pot" || kind === "advance") && pokemon.category === "スキル",   // 鍋拡張の交代の対象は、スキルとくいだけ（きのみ・食材とくいは、きのみ・食材を集めるために編成しているので、交代させない）
     name: pokemon.name, label: saved.label, pokemon, level,
     base0, ownSpeed: cnt("おてスピM") * 0.14 + cnt("おてスピS") * 0.07, otebo: cnt("おてぼ") * 0.05,
-    fr, bp, ingList, extraList, helpsUntilFull, skillRate, healMult, kind, val, heal2, bbOwn, bbOther, bbGreat, grp, approx, helps, helpsL, latiosName, extra, firstIng, great, boostType, boostRow, ingSel, skTab, capNight, perBerry,
-    category: pokemon.category, skillType: t, sl: Lraw, slEff: L,
+    fr, bp, ingList, extraList, helpsUntilFull, skillRate, healMult, kind, val, heal2, bbOwn, bbOther, bbGreat, grp, approx, helps, helpsL, latiosName, extra, firstIng, great, boostType, boostRow, ingSel, skTab, capNight, perBerry, lot: P0.lot || 0,
+    category: pokemon.category, skillType: t, sl: Lraw, slEff: L, noCopy: NO_COPY_SKILLS.includes(t),
     dataMissing: pokemon.ingredientFindRate == null || pokemon.skillRate == null,
     plusMinus: PW.plusMinusGroup[LANG].includes(pokemon.name), isFav: m.isFav, isMain: m.isMain
   };
@@ -424,6 +486,19 @@ function applySkill(P, trig, i, T, C, st, set, X) {
       for (let r = 0; r < T.length; r++) X.extraH[T[r]] += trig * nH;
       break;
     }
+    case "cover": {  // おてつだいカバーS：ランダムな1匹（自分を含む）のおてつだいをN回すぐに完了＋その1匹にスキル発動ボーナス（1-(1-p)^抽選回数）。ボーナスで、対象のスキルを1回追加発動
+      const nT = T.length;
+      for (let r = 0; r < nT; r++) {
+        const j = T[r], w = trig / nT, cj = C[j];
+        X.extraH[j] += w * P.val;
+        if (X.inCover || !cj.kind || cj.kind === "copy") continue;   // 連鎖と、コピー役へのボーナス分は数えない
+        const pb = 1 - Math.pow(1 - Math.min(1, cj.skillRate), P.lot);
+        X.inCover = true;
+        applySkill(cj, w * pb, j, T, C, st, set, X);
+        X.inCover = false;
+      }
+      break;
+    }
     case "helpSup":  // おてつだいサポートS：チームのランダムな1匹（自分を含む）のおてつだいをN回すぐに完了
       for (let r = 0; r < T.length; r++) X.extraH[T[r]] += trig * P.val / T.length;
       break;
@@ -445,8 +520,18 @@ function applySkill(P, trig, i, T, C, st, set, X) {
       }
       break;
     }
+    case "nightmare": {   // ナイトメア：エナジー（フィールドボーナスあり）＋ チームのあくタイプ以外のげんきを12下げる
+      X.skillE += trig * P.val * (1 + set.field);
+      for (let r = 0; r < T.length; r++) { const j = T[r]; if (C[j].pokemon.type !== NIGHTMARE.immuneType) X.down[j] += trig * NIGHTMARE.genkiDown; }
+      break;
+    }
+    case "advance":   // マジカルフレイム：なべ容量アップ＋料理の大成功率アップ
+      if (X.winTrig && st.meal >= 0) X.winTrig[i * 21 + st.meal] += trig;
+      if (st.meal >= 0) { X.accPot[st.meal] += trig * P.val; X.acc[st.meal] += trig * P.great; }
+      break;
     case "cc": if (st.meal >= 0) X.acc[st.meal] += trig * P.val; break;
     case "pot":
+      if (X.winTrig && st.meal >= 0) X.winTrig[i * 21 + st.meal] += trig;
       if (st.meal >= 0) X.accPot[st.meal] += trig * P.val;
       if (P.heal2 > 0 && c.plusMinus && X.hasPM > 1 && T.length > 1)
         for (let r = 0; r < T.length; r++) if (T[r] !== i) X.add[T[r]] += trig * P.heal2 / (T.length - 1);
@@ -478,38 +563,71 @@ function applySkill(P, trig, i, T, C, st, set, X) {
 }
 
 /* ---------- 1週間のシミュレーション ---------- */
-function simulate(sched, C, set, track) {
+// opts（鍋拡張の交代ルール）：{ potTarget:食事ごとに必要な鍋拡張の量, subOrder:交代要員の候補（強い順） }
+//  次の食事のなべ容量に必要な鍋拡張がたまったら、鍋拡張のポケモンを、チームにいない別のポケモンに交代させる（その食事のぶんが終わるまで）
+function simulate(sched, C, set, track, opts) {
   const n = C.length;
   const e = new Float64Array(n).fill(set.e0);
   const acc = new Float64Array(21), accPot = new Float64Array(21);
   const supply = new Float64Array(KN);
   const onHours = new Float64Array(n), eSum = new Float64Array(n), helpsTot = new Float64Array(n);
   const nightHelps = new Float64Array(n), nightTrig = new Float64Array(n);
-  const add = new Float64Array(n);
+  const add = new Float64Array(n), down = new Float64Array(n);   // down=ナイトメアなどによるげんきの低下（回復の性格補正はかけない）
   let berryE = set.carryBoostE || 0;   // 三犬おてつだいブーストの持ち越し（月曜に加算）
   const extraH = new Float64Array(n);
   const by = track ? Array.from({ length: n }, () => new Float64Array(KN)) : null;   // 個体ごとの食材獲得量（結果の集計表用）
   const snap = track ? new Float64Array(KN) : null;
   const stepSnap = new Float64Array(KN), supBy = new Float64Array(22 * KN);   // 食事ごとに、その食事の前に集まった食材
-  const X = { berryE: 0, skillE: 0, add, acc, accPot, supply, hasPM: 0, extraH };
+  const winTrig = new Float64Array(n * 21);   // ポケモン×食事ごとの、鍋拡張の発動回数（期待値）
+  const retire = [], retiredBlk = new Set();  // 交代の記録
+  const X = { berryE: 0, skillE: 0, add, down, acc, accPot, supply, hasPM: 0, extraH, winTrig };
   acc[0] += set.carryCC || 0;                      // 月曜朝の大成功率アップの持ち越し
   const dayE = new Float64Array(7); let lastD = 0, lastE = 0;   // 曜日ごとのきのみ・スキルのエナジー
   for (const st of STEP_LIST) {
     stepSnap.set(supply);
     { const cur = berryE + X.berryE + X.skillE; dayE[lastD] += cur - lastE; lastE = cur; lastD = st.d; }
-    const T = sched[st.d * 3 + st.bi];
+    let T = sched[st.d * 3 + st.bi];
     if (st.first) {
       if (st.bi === 0 && st.d > 0) {
         // 起床時の回復：睡眠スコア100で+100（性格のげんき回復量の倍率がかかる）。上限は100
         const prev = sched[(st.d - 1) * 3 + 2];
-        for (let q = 0; q < prev.length; q++) { const pi = prev[q]; if (e[pi] < 100) e[pi] = Math.min(100, e[pi] + 100 * C[pi].healMult); }
+        // 起床時の回復。ボックスにいたポケモンは+5（性格のげんき回復量の倍率がかかる。上限100で、100以上なら変わらない）。
+        // 睡眠チームにいたポケモンは、睡眠スコア100で+100（上限100）。「睡眠による元気回復なし」のときは、ボックスと同じ+5になる
+        const inPrev = new Set(prev);
+        for (let pi = 0; pi < n; pi++) {
+          if (inPrev.has(pi) && !set.noSleepHeal) { if (e[pi] < 100) e[pi] = Math.min(100, e[pi] + 100 * C[pi].healMult); }
+          else if (e[pi] < 100) e[pi] = Math.min(100, e[pi] + NO_SLEEP_WAKE_HEAL * C[pi].healMult);
+        }
       }
       if (st.sleep) { nightHelps.fill(0); nightTrig.fill(0); }
+    }
+    if (opts && opts.potTarget && (!st.sleep || sleepTap) && !(st.sleep && st.d >= 6)) {
+      // 睡眠中は、「睡眠中も毎分タップする」がONのときだけ交代できる（OFFのときは、起きている2つの時間帯だけ）。
+      // 時間帯ごとの「主な食事」（朝〜昼＝昼ごはん、昼〜夜＝夜ごはん、睡眠中＝翌朝の朝ごはん）に必要な鍋拡張がたまったら、鍋拡張のポケモンを交代し、その時間帯が終わるまで戻さない
+      const mm = st.bi === 0 ? 3 * st.d + 1 : (st.bi === 1 ? 3 * st.d + 2 : 3 * (st.d + 1));
+      const tgt = opts.potTarget[mm];
+      const reached = accPot[mm] >= tgt - 1e-9;
+      let T2 = T;
+      for (let q = 0; q < T.length; q++) {
+        const i = T[q];
+        if (!C[i].potSwappable) continue;
+        const key = st.d + "_" + st.bi + "_" + i;
+        if (!reached && !retiredBlk.has(key)) continue;
+        let sub = -1;
+        for (const sc of opts.subOrder) {
+          if (T2.includes(sc)) continue;
+          if (teamOk(T2.map(x => x === i ? sc : x), C)) { sub = sc; break; }
+        }
+        if (sub < 0) continue;
+        T2 = T2.map(x => x === i ? sub : x);
+        if (!retiredBlk.has(key)) { retiredBlk.add(key); retire.push({ d: st.d, bi: st.bi, i, sub, m: mm, h: st.hIn, n: winTrig[i * 21 + mm], need: tgt }); }
+      }
+      T = T2;
     }
     let tb = 0, hasPM = 0;
     for (let q = 0; q < T.length; q++) { tb += C[T[q]].otebo; if (C[T[q]].plusMinus) hasPM++; }
     X.hasPM = hasPM;
-    for (let q = 0; q < T.length; q++) add[T[q]] = 0;
+    for (let q = 0; q < T.length; q++) { add[T[q]] = 0; down[T[q]] = 0; }
     if (st.cookK >= 0 && set.cookHeal > 0) for (let q = 0; q < T.length; q++) add[T[q]] += set.cookHeal;
     for (let q = 0; q < T.length; q++) {
       const i = T[q], c = C[i];
@@ -538,11 +656,11 @@ function simulate(sched, C, set, track) {
         if (c.kind === "copy") {
           // バリヤード・メタモン：チームの他のポケモンからランダムに1体のスキルをコピー（期待値）。
           // 効果はコピー役自身のスキルレベルで計算。計算に含まれないスキルやコピー系の仲間は効果なし
-          if (T.length > 1) {
-            const w = trig / (T.length - 1);
-            for (let r = 0; r < T.length; r++) {
-              const j = T[r];
-              if (j === i) continue;
+          // コピーできないスキル（ナイトメア・いやしのはどう・りゅうせいぐん・サイコブレイク）の持ち主は、コピー対象から外す
+          const el = T.filter(j => j !== i && !C[j].noCopy);
+          if (el.length) {
+            const w = trig / el.length;
+            for (const j of el) {
               const tab = C[j].skTab;
               if (tab) applySkill(tab[c.slEff], w, i, T, C, st, set, X);
             }
@@ -566,14 +684,14 @@ function simulate(sched, C, set, track) {
     }
     for (let q = 0; q < T.length; q++) {
       const i = T[q];
-      e[i] = Math.min(150, Math.max(0, e[i] - 6 * st.dt + add[i] * C[i].healMult));   // 回復量には、性格の倍率がかかる
+      e[i] = Math.min(150, Math.max(0, e[i] - 6 * st.dt + add[i] * C[i].healMult - down[i]));   // 回復量には、性格の倍率がかかる
     }
     // 最後の食事（日曜の夜）のあとに集めた食材は、料理に使えないので数えない
     if (st.meal < 0) { for (let k = 0; k < KN; k++) supply[k] = stepSnap[k]; }
     else { const o = st.meal * KN; for (let k = 0; k < KN; k++) supBy[o + k] += supply[k] - stepSnap[k]; }
   }
   dayE[lastD] += berryE + X.berryE + X.skillE - lastE;
-  return { dayE, berryE: berryE + X.berryE, skillE: X.skillE, supply, acc, accPot, onHours, eSum, helpsTot, by, supBy };
+  return { dayE, berryE: berryE + X.berryE, skillE: X.skillE, supply, acc, accPot, onHours, eSum, helpsTot, by, supBy, retire };
 }
 
 /* ---------- 料理チャンス＋大成功（21食）---------- */
@@ -873,7 +991,13 @@ function buildTimeline(sim, gs, caps, set, R) {
     for (let j = 0; j < R.length; j++) if (R[j].count <= cap[m]) l.push(j);
     cand.push(l);
   }
-  return { R, Edish, boostK, mul, cap, cumSup, unit, order, mulOrder, cand, stockN: set.stockN, stockMode: set.stockMode, pen: 1500 * Math.max(1, maxMul) + (set.priority === "cook" ? 2 * PRIO_BONUS : 0), prio: Float64Array.from(R, r => prioBonus(set, r)) };
+  // 月曜朝（食事0）に作る料理を固定する（備蓄の計算の「月曜朝に大型料理」モード）
+  let allow0 = null;
+  if (set.mondayRecipe) {
+    const j0 = R.findIndex(r => r.jp === set.mondayRecipe);
+    if (j0 >= 0 && R[j0].count <= cap[0]) { allow0 = [j0]; cand[0] = [j0]; }
+  }
+  return { allow0, R, Edish, boostK, mul, cap, cumSup, unit, order, mulOrder, cand, stockN: set.stockN, stockMode: set.stockMode, pen: 1500 * Math.max(1, maxMul) + (set.priority === "cook" ? 2 * PRIO_BONUS : 0), prio: Float64Array.from(R, r => prioBonus(set, r)) };
 }
 
 // P[m] = 食事mで作る料理（-1=作らない）。返り値 S = 必要な備蓄の数（これが備蓄の総数以下なら、時間的に矛盾のない献立）
@@ -938,7 +1062,7 @@ function tlEval(P, T, detail) {
 function planTimeline(T, P0, iters) {
   const PEN = 1e7;
   const objHard = P => { const r = tlEval(P, T); return r.total - PEN * Math.max(0, r.S - T.stockN - 1e-7); };
-  const capOk = (j, m) => j < 0 || T.R[j].count <= T.cap[m];
+  const capOk = (j, m) => (m === 0 && T.allow0) ? T.allow0.includes(j) : (j < 0 || T.R[j].count <= T.cap[m]);
   const climb = (P, f) => {   // 1食だけ変える・2食を入れ替える、のうち一番よくなる変更を、よくならなくなるまで繰り返す
     let cur = f(P);
     for (let pass = 0; pass < 80; pass++) {
@@ -990,8 +1114,8 @@ function planTimeline(T, P0, iters) {
   return bestP;
 }
 
-function timelinePlan(sched, C, set, R, ev0, iters) {
-  const sim = simulate(sched, C, set, true);
+function timelinePlan(sched, C, set, R, ev0, iters, opts) {
+  const sim = simulate(sched, C, set, true, opts);
   const gs = ev0.gs, caps = ev0.caps;
   const T = buildTimeline(sim, gs, caps, set, R);
   const P0 = new Array(21).fill(-1);
@@ -1000,6 +1124,7 @@ function timelinePlan(sched, C, set, R, ev0, iters) {
     const mi = assignMeals(fin, gs);
     for (let m = 0; m < 21; m++) if (mi[m] != null && R[mi[m]].count <= caps[m]) P0[m] = mi[m];
   }
+  if (T.allow0) P0[0] = T.allow0[0];
   let P = planTimeline(T, P0, iters);
   let det = tlEval(P, T, true);
   if (!det.ex) { P = new Array(21).fill(-1); det = tlEval(P, T, true); }
@@ -1010,8 +1135,38 @@ function timelinePlan(sched, C, set, R, ev0, iters) {
   return { sim, dish };
 }
 
-function evaluatePlan(sched, C, set, R) {
-  const sim = simulate(sched, C, set);
+const POT_SWAP_MARGIN = 1.0;   // 必要な鍋拡張の量にかける倍率。1.0＝期待値どおり（余裕なし）
+// 献立Pから、食事ごとに必要な鍋拡張の量（なべ容量＝round((基本×日曜2倍＋鍋拡張＋持ち越し)×チケット) が、作る料理の食材数以上になる量）
+function potTargets(P, R, set) {
+  const tk = campTicket ? ENERGY.pot.ticketMult : 1, base = (set.pot + set.potAdd) * set.potMult;
+  const t = new Float64Array(21);
+  for (let m = 0; m < 21; m++) {
+    const j = P[m]; if (j < 0) continue;
+    const baseM = base * (Math.floor(m / 3) === 6 ? ENERGY.pot.weekendMult : 1) + (m === 0 ? (set.carryPot || 0) : 0);
+    t[m] = Math.max(0, ((R[j].count - 0.5) / tk - baseM)) * POT_SWAP_MARGIN;
+  }
+  return t;
+}
+function potSwapRefine(sched, C, set, R, tl0) {
+  const used = new Set(); for (const blk of sched) for (const i of blk) used.add(i);
+  if (![...used].some(i => C[i].potSwappable)) return null;
+  const subOrder = C.map((c, i) => i).filter(i => !C[i].isPot).sort((a, b) => C[b].soloVal - C[a].soloVal);
+  if (!subOrder.length) return null;
+  const total = tl => tl.sim.berryE + tl.sim.skillE + tl.dish.value;
+  let best = null, P = tl0.dish.P;
+  for (let round = 0; round < 2; round++) {
+    const opts = { potTarget: potTargets(P, R, set), subOrder };
+    const ev = evaluatePlan(sched, C, set, R, opts);
+    const tl = timelinePlan(sched, C, set, R, ev, 12000, opts);
+    const t = total(tl);
+    if (!best || t > best.t) best = { tl, opts, t };
+    P = tl.dish.P;
+  }
+  const t0 = total(tl0);
+  return best && best.t > t0 * (1 + 1e-6) ? { tl: best.tl, opts: best.opts, gain: best.t / t0 - 1 } : null;
+}
+function evaluatePlan(sched, C, set, R, opts) {
+  const sim = simulate(sched, C, set, false, opts);
   const gs = expectedGreatSuccess(sim.acc);
   const caps = mealCapacities(sim.accPot, set);
   const classes = buildMealClasses(gs, caps);
@@ -1028,7 +1183,7 @@ function litePlan(T) {
   const R = T.R, nR = R.length;
   const ord = Array.from({ length: nR }, (_, j) => j).sort((a, b) => (T.prio[b] + T.Edish[b]) - (T.prio[a] + T.Edish[a]));
   const obj = P => { const r = tlEval(P, T); return r.total - T.pen * Math.max(0, r.S - T.stockN - 1e-7); };
-  const capOk = (j, m) => j < 0 || (j < nR && R[j].count <= T.cap[m]);
+  const capOk = (j, m) => (m === 0 && T.allow0) ? T.allow0.includes(j) : (j < 0 || (j < nR && R[j].count <= T.cap[m]));
   // 出発点①：欲張り法
   const G = new Array(21).fill(-1);
   const cum = new Float64Array(KN), def = new Float64Array(KN);
@@ -1036,6 +1191,7 @@ function litePlan(T) {
     const o = m * KN;
     for (const j of ord) {
       if (R[j].count > T.cap[m]) continue;
+      if (m === 0 && T.allow0 && !T.allow0.includes(j)) continue;   // 月曜朝は固定した料理だけ
       const nd = R[j].need;
       let S = 0;
       for (let k = 0; k < KN; k++) S += Math.max(def[k], cum[k] + nd[k] - T.cumSup[o + k]);
@@ -1049,13 +1205,14 @@ function litePlan(T) {
   let P = G, v = obj(G);
   // 出発点②：直前の献立
   if (LITE_WARM && LITE_WARM.length === 21) {
-    const W = LITE_WARM.map((j, m) => capOk(j, m) ? j : -1);
+    const W = LITE_WARM.map((j, m) => capOk(j, m) ? j : ((m === 0 && T.allow0) ? T.allow0[0] : -1));
     const vw = obj(W);
     if (vw > v) { P = W; v = vw; }
   }
   // 差し替えの候補は、エナジーの高い上位の料理と「作らない」に絞る
   const topK = [];
   for (let m = 0; m < 21; m++) {
+    if (m === 0 && T.allow0) { topK.push(T.allow0.slice()); continue; }
     const l = [-1];
     for (const j of ord) { if (R[j].count <= T.cap[m]) { l.push(j); if (l.length >= 7) break; } }
     topK.push(l);
@@ -1143,7 +1300,7 @@ function createSearch(C, set, R, opts) {
   const n = C.length, size = Math.max(1, Math.min(set.teamSize || TEAM_SIZE, n)), rnd = makeRng(opts.seed || 20261110);
   const idx = Array.from({ length: n }, (_, i) => i);
   for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
-  const init = opts.init ? opts.init.slice() : idx.slice(0, size);
+  const init = opts.init ? opts.init.slice() : makeValidTeam(idx, C, size);
   let cur = Array.from({ length: 21 }, () => init.slice());
   let curEv = evaluatePlan(cur, C, set, R);
   const lateFrac = opts.lateFrac || 0;
@@ -1175,7 +1332,8 @@ function createSearch(C, set, R, opts) {
       }
       const prog = this.iter / Math.max(1, total);
       const T = Math.max(1e-9, this.curEv.total * (0.02 * Math.pow(0.02, prog)));
-      const cand = proposeMove(this.cur, n, size, rnd, this.phase === 1);
+      let cand = proposeMove(this.cur, n, size, rnd, this.phase === 1);
+      if (cand && !schedOk(cand, C)) cand = null;   // 伝説・幻ポケモンの同時編成は不可
       this.iter++;
       if (cand) {
         const ev = this.lite ? evaluateLite(cand, C, set, R) : evaluatePlan(cand, C, set, R); this.evals++;
@@ -1230,23 +1388,33 @@ function optsPattern() {
   return PATTERNS.map(p => `<option value="${p}">${p}</option>`).join("");
 }
 
-// ミュウだけは、食材（3枠）とメインスキルを選べる。選べる内容はpokemon_data.jsonのミュウの項目（mewIngredients・mewSkills）から読む
+// ミュウ・ダークライのように、食材（3枠）を選べるポケモン（pokemon_data.json に mewIngredients がある）。メインスキルも選べるのはミュウだけ（mewSkills がある）
 const MEW_NAMES = ["ミュウ"];
-function mewEntry() { return pokemonDB.find(p => MEW_NAMES.includes(p.name)) || null; }
-function optsMewSkill() {
-  const m = mewEntry();
-  const types = m && m.mewSkills ? Object.keys(m.mewSkills) : [...new Set(pokemonDB.map(p => p.skillType).filter(Boolean))].sort();
-  return `<option value="">（データのスキルのまま）</option>` + types.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
+function pickerEntry(name) { return pokemonDB.find(p => p.name === name && (p.mewIngredients || p.mewSkills)) || null; }
+function optsMewSkill(name) {
+  const m = pickerEntry(name);
+  const head = `<option value="">（データのスキルのまま）</option>`;
+  return m && m.mewSkills ? head + Object.keys(m.mewSkills).map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("") : head;
 }
-function optsMewIng(i) {
-  const m = mewEntry();
+function optsMewIng(i, name) {
+  const m = pickerEntry(name);
   const pool = m && m.mewIngredients ? m.mewIngredients[i] : null;
   if (!pool) return `<option value="">（データのまま）</option>`;
   return `<option value="">（選ばない）</option>` + Object.entries(pool).map(([n, c]) => `<option value="${esc(n)}">${esc(n)} ×${c}</option>`).join("");
 }
 function onPokemonChange(pre) {
   const name = document.getElementById(`${pre}_p`)?.value;
-  document.getElementById(`${pre}_skwrap`)?.classList.toggle("pks-hidden", !MEW_NAMES.includes(name));
+  const m = pickerEntry(name);
+  const wrap = document.getElementById(`${pre}_skwrap`);
+  if (wrap) {
+    wrap.classList.toggle("pks-hidden", !m);
+    document.getElementById(`${pre}_skrow`)?.classList.toggle("pks-hidden", !(m && m.mewSkills));
+    if (m && wrap.dataset.owner !== name) {   // ポケモンが変わったら、選べる食材・スキルの一覧を入れ替える
+      wrap.dataset.owner = name;
+      const sk = document.getElementById(`${pre}_sk`); if (sk) sk.innerHTML = optsMewSkill(name);
+      [0, 1, 2].forEach(i => { const el = document.getElementById(`${pre}_mi${i}`); if (el) el.innerHTML = optsMewIng(i, name); });
+    }
+  }
   PKS.refreshPatternSelect(pre, pokemonDB);   // 食材Cがないポケモンは、食材配列に aac・abc を出さない
 }
 
@@ -1279,12 +1447,14 @@ function pokemonFormHTML(pre, category) {
       <div class="field"></div>
     </div>
     <div class="field pks-hidden" id="${pre}_skwrap">
-      <label>ミュウ：メインスキル</label>
-      <div class="pks-sw"><select id="${pre}_sk">${optsMewSkill()}</select></div>
-      <label style="margin-top:8px;">ミュウ：食材（1枠目 / 2枠目 / 3枠目）</label>
-      <div class="pks-sw" style="margin-bottom:5px;"><select id="${pre}_mi0">${optsMewIng(0)}</select></div>
-      <div class="pks-sw" style="margin-bottom:5px;"><select id="${pre}_mi1">${optsMewIng(1)}</select></div>
-      <div class="pks-sw"><select id="${pre}_mi2">${optsMewIng(2)}</select></div>
+      <div id="${pre}_skrow">
+        <label>メインスキル（ミュウ）</label>
+        <div class="pks-sw"><select id="${pre}_sk">${optsMewSkill("")}</select></div>
+      </div>
+      <label style="margin-top:8px;">食材を選ぶ（1枠目 / 2枠目 / 3枠目）</label>
+      <div class="pks-sw" style="margin-bottom:5px;"><select id="${pre}_mi0">${optsMewIng(0, "")}</select></div>
+      <div class="pks-sw" style="margin-bottom:5px;"><select id="${pre}_mi1">${optsMewIng(1, "")}</select></div>
+      <div class="pks-sw"><select id="${pre}_mi2">${optsMewIng(2, "")}</select></div>
     </div>
     <button class="pks-accordion-btn" type="button" onclick="toggleAccordion('${pre}_detail')">
       <span>性格・サブスキルを設定</span><span id="${pre}_detail_arrow">▼</span>
@@ -1423,8 +1593,8 @@ function saveCurrentPokemon(pre) {
   sl = Math.min(7, Math.max(1, sl));
   const entry = {
     p, lv, sl,
-    ...(MEW_NAMES.includes(p) && g("sk") ? { sk: g("sk") } : {}),
-    ...(MEW_NAMES.includes(p) && [g("mi0"), g("mi1"), g("mi2")].some(Boolean) ? { mi: [g("mi0") || "", g("mi1") || "", g("mi2") || ""] } : {}),
+    ...(pickerEntry(p) && pickerEntry(p).mewSkills && g("sk") ? { sk: g("sk") } : {}),
+    ...(pickerEntry(p) && [g("mi0"), g("mi1"), g("mi2")].some(Boolean) ? { mi: [g("mi0") || "", g("mi1") || "", g("mi2") || ""] } : {}),
     pat: PKS.coercePattern(pokemonDB.find(x => x.name === p), g("pat") || "aab"),   // 食材Cがないポケモンは、aac・abc では保存しない
     nu: g("nu") || "other",
     nd: g("nd") || "other",
@@ -1854,6 +2024,7 @@ function showTab(id) {
   document.querySelectorAll(".pks-tab").forEach(el => el.classList.toggle("pks-hidden", el.id !== id));
   document.querySelectorAll(".pks-tabbtn").forEach(b => b.classList.toggle("active", b.dataset.tab === id));
   try { localStorage.setItem(TAB_KEY, id); } catch (e) { /* 保存できなくても動作は続ける */ }
+  if (id === "tab_record") renderWeekTab();
   window.scrollTo({ top: 0 });
 }
 function initTabs() {
@@ -1866,6 +2037,8 @@ function initTabs() {
 let pokemonDB = [];
 let campTicket = false;
 let sleepTap = false;   // 睡眠中も毎分タップ（初期値OFF）
+let potSwap = true;   // 鍋拡張の交代ルール（初期値ON）
+let noSleepHeal = false;   // 睡眠による元気回復なし（初期値OFF＝睡眠で回復する）
 
 function toggleCamp() {
   campTicket = !campTicket;
@@ -1875,6 +2048,17 @@ function toggleCamp() {
 function toggleSleepTap() {
   sleepTap = !sleepTap;
   document.getElementById("sleepTapToggleWrap").classList.toggle("on", sleepTap);
+  saveCond();
+}
+
+function togglePotSwap() {
+  potSwap = !potSwap;
+  document.getElementById("potSwapToggleWrap")?.classList.toggle("on", potSwap);
+  saveCond();
+}
+function toggleNoSleepHeal() {
+  noSleepHeal = !noSleepHeal;
+  document.getElementById("noSleepHealToggleWrap")?.classList.toggle("on", noSleepHeal);
   saveCond();
 }
 
@@ -1914,34 +2098,173 @@ function withStock(sup, set) {
   return o;
 }
 
-/* ===== 曜日ごとのエナジーと実績 ===== */
-// 実績は「その日が終わった時点の累計」を入力する。その日のエナジーは、当日の累計 − 前日の累計で自動計算する
-const ACT_KEY = "pks_opt_actual_v2";   // 旧版（v1）は「その日の値」を保存していたので、別のキーにした
-const COOK_KEY = "pks_opt_cooks_v1";   // 実際に作った料理（食事21回分。レシピ名。"__none__"=作らなかった）
-function loadActuals() { try { const a = JSON.parse(localStorage.getItem(ACT_KEY) || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
-function loadCooks() { try { const a = JSON.parse(localStorage.getItem(COOK_KEY) || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
-// 料理の選択肢は、今回の計算で使うレシピ（条件①で選んだジャンルだけ）に絞る
-function cookOptionsHtml(RR) {
+/* ===== 週の記録（保存した計画と、実績） ===== */
+// 最適化計算の結果を「週」として保存し、その週の実績（毎日の累計エナジー・作った料理・大成功）を、シミュレーションとは別に記録する。
+// 計算をやり直しても、保存した週の実績は消えない。データはこの端末のブラウザに保存される（④実績タブから、書き出し・読み込みできる）
+const WEEKS_KEY = "pks_opt_weeks_v1";
+const WEEK_ACTIVE_KEY = "pks_opt_week_active_v1";
+const WEEK_HTML_PREFIX = "pks_opt_weekhtml_";
+const LEGACY_MIGRATED_KEY = "pks_opt_legacy_migrated_v1";
+const WEEKS_MAX = 20;
+let weeks = [];          // [{id, name, savedAt, plan:{total, dayTot[7], meals[21]({jp,label}|null), genre}, actual:{act[], cooks[], great[]}}]
+let activeWeekId = null;
+let pendingDeleteWeek = false;
+let lastOptPlan = null, lastOptHtml = "";   // 直近の最適化計算の結果（「この結果を保存」で使う）
+
+// アクセス解析（analytics.js が読み込まれているときだけ送る。個人情報や、保存したポケモンの中身は送らない）
+function track(name, params) { try { if (window.trackEvent) window.trackEvent(name, params); } catch (e) { /* 何もしない */ } }
+
+function newWeekId() { return "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+function defaultWeekName() { const d = new Date(); return `${d.getMonth() + 1}/${d.getDate()}の週`; }
+function sanitizeWeek(w) {
+  if (!w || typeof w !== "object" || typeof w.id !== "string" || !w.id) return null;
+  const p = w.plan && typeof w.plan === "object" ? w.plan : {};
+  const a = w.actual && typeof w.actual === "object" ? w.actual : {};
+  const arr = (x, n) => Array.isArray(x) ? x.slice(0, n) : [];
+  const meals = Array.from({ length: 21 }, (_, m) => {
+    const x = Array.isArray(p.meals) ? p.meals[m] : null;
+    return x && typeof x.jp === "string" ? { jp: PKS.normName(x.jp), label: String(x.label || x.jp) } : null;
+  });
+  return {
+    id: w.id.slice(0, 40), name: String(w.name || "無題の週").slice(0, 30), savedAt: Number(w.savedAt) || Date.now(),
+    plan: { total: Number(p.total) || 0, dayTot: Array.from({ length: 7 }, (_, d) => Number(p.dayTot && p.dayTot[d]) || 0), meals, genre: typeof p.genre === "string" ? p.genre : "" },
+    actual: { act: arr(a.act, 7), cooks: arr(a.cooks, 21), great: arr(a.great, 21) }
+  };
+}
+function loadWeeks() {
+  weeks = [];
+  try { const o = JSON.parse(localStorage.getItem(WEEKS_KEY) || "[]"); if (Array.isArray(o)) weeks = o.map(sanitizeWeek).filter(Boolean); } catch (e) { weeks = []; }
+  try { activeWeekId = localStorage.getItem(WEEK_ACTIVE_KEY) || null; } catch (e) { activeWeekId = null; }
+  if (!weeks.some(w => w.id === activeWeekId)) activeWeekId = weeks.length ? weeks[0].id : null;
+}
+function persistWeeks() {
+  try {
+    localStorage.setItem(WEEKS_KEY, JSON.stringify(weeks));
+    if (activeWeekId) localStorage.setItem(WEEK_ACTIVE_KEY, activeWeekId);
+    return true;
+  } catch (e) { return false; }
+}
+function activeWeek() { return weeks.find(w => w.id === activeWeekId) || null; }
+function weekHtmlGet(id) { try { return localStorage.getItem(WEEK_HTML_PREFIX + id) || ""; } catch (e) { return ""; } }
+function weekHtmlSet(id, html) { try { localStorage.setItem(WEEK_HTML_PREFIX + id, html); return true; } catch (e) { return false; } }
+function weekHtmlDel(id) { try { localStorage.removeItem(WEEK_HTML_PREFIX + id); } catch (e) { /* 何もしない */ } }
+// 読み込んだファイルのHTMLから、スクリプトやイベント属性を取り除く
+function cleanSavedHtml(html) {
+  try {
+    const doc = new DOMParser().parseFromString(String(html), "text/html");
+    doc.querySelectorAll("script,iframe,object,embed,link,meta,base,form").forEach(el => el.remove());
+    doc.body.querySelectorAll("*").forEach(el => {
+      for (const at of [...el.attributes]) {
+        if (/^on/i.test(at.name) || /^\s*javascript:/i.test(at.value)) el.removeAttribute(at.name);
+      }
+    });
+    return doc.body.innerHTML;
+  } catch (e) { return ""; }
+}
+
+// 旧形式（1回分だけ保存していた実績）を、「移行した実績」という週として取り込む（1回だけ）
+function migrateLegacyActuals() {
+  try { if (localStorage.getItem(LEGACY_MIGRATED_KEY)) return; localStorage.setItem(LEGACY_MIGRATED_KEY, "1"); } catch (e) { return; }
+  if (weeks.length) return;
+  const rd = k => { try { const a = JSON.parse(localStorage.getItem(k) || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
+  const act = rd("pks_opt_actual_v2"), cooks = rd("pks_opt_cooks_v1"), great = rd("pks_opt_great_v1");
+  const has = act.some(v => v !== "" && v != null) || cooks.some(v => v) || great.some(v => v);
+  if (!has) return;
+  const dayTot = new Array(7).fill(0), meals = new Array(21).fill(null);
+  try {   // 旧形式の最後の結果から、予測の累計と予定の料理を読み取る
+    const o = JSON.parse(localStorage.getItem("pks_opt_result_v2") || "null");
+    if (o && o.html) {
+      const doc = new DOMParser().parseFromString(o.html, "text/html");
+      let prev = 0;
+      doc.querySelectorAll("#dailyTbl tbody tr").forEach((tr, d) => { const c = Number(tr.dataset.cum) || 0; if (d < 7) dayTot[d] = c - prev; prev = c; });
+      doc.querySelectorAll("#cookTbl .cookHint").forEach((h, m) => { if (m < 21 && h.dataset.plan) meals[m] = { jp: h.dataset.plan, label: h.dataset.planLabel || h.dataset.plan }; });
+    }
+  } catch (e) { /* 読み取れなくても、実績だけ移す */ }
+  const w = sanitizeWeek({ id: newWeekId(), name: "移行した実績（旧形式）", savedAt: Date.now(), plan: { total: dayTot.reduce((a, b) => a + b, 0), dayTot, meals, genre: "" }, actual: { act, cooks, great } });
+  if (!w) return;
+  weeks.unshift(w); activeWeekId = w.id; persistWeeks();
+}
+
+/* --- 結果の保存（③最適化計算の結果の上に表示する）--- */
+function renderSaveBox() {
+  const box = document.getElementById("optSaveBox");
+  if (!box) return;
+  if (!lastOptPlan) { box.innerHTML = ""; return; }
+  const opts = weeks.map(w => `<option value="${esc(w.id)}"${w.id === activeWeekId ? " selected" : ""}>${esc(w.name)}</option>`).join("");
+  box.innerHTML = `<div class="pks-panel pks-mode-opt">
+    <div class="pks-mode-badge opt">💾 この結果を保存</div>
+    <p class="pks-note" style="margin-bottom:8px;">週間エナジー ${fmtE(lastOptPlan.total)} の計画を「週」として保存します。保存した週には、④実績タブで実績を記録できます。保存したあとに最適化をやり直しても、実績は消えません。</p>
+    <div class="field"><label for="weekNameInput">週の名前</label><input type="text" id="weekNameInput" maxlength="30" value="${esc(defaultWeekName())}"></div>
+    <button class="pks-btn-primary" type="button" onclick="saveWeekFromResult('new')" style="margin-top:0">💾 新しい週として保存</button>
+    ${weeks.length ? `<div class="field" style="margin-top:12px;"><label for="weekReplaceSel">いまの結果で計画を置き換える週（実績は残します）</label>
+      <div class="pks-sw"><select id="weekReplaceSel">${opts}</select></div></div>
+      <button class="pks-btn-secondary" type="button" onclick="saveWeekFromResult('replace')" style="margin-top:0">🔁 選んだ週の計画を置き換える</button>` : ""}
+    <div id="weekSaveMsg" class="pks-save-msg"></div></div>`;
+}
+function saveWeekFromResult(mode) {
+  if (!lastOptPlan) { showMsg("weekSaveMsg", "保存する結果がありません。先に「最適化する」を押してください", false); return; }
+  const name = (document.getElementById("weekNameInput")?.value || "").trim().slice(0, 30) || defaultWeekName();
+  const plan = JSON.parse(JSON.stringify(lastOptPlan));
+  let w, msg;
+  if (mode === "replace") {
+    const id = document.getElementById("weekReplaceSel")?.value;
+    w = weeks.find(x => x.id === id);
+    if (!w) { showMsg("weekSaveMsg", "置き換える週を選んでください", false); return; }
+    w.plan = sanitizeWeek({ id: w.id, plan }).plan;
+    w.savedAt = Date.now();
+    msg = `「${w.name}」の計画を置き換えました（実績はそのままです）`;
+  } else {
+    if (weeks.length >= WEEKS_MAX) { showMsg("weekSaveMsg", `保存できるのは${WEEKS_MAX}週までです。④実績タブで、不要な週を削除してください`, false, 8000); return; }
+    w = sanitizeWeek({ id: newWeekId(), name, savedAt: Date.now(), plan, actual: {} });
+    weeks.unshift(w);
+    msg = `「${w.name}」として保存しました。④実績タブで実績を記録できます`;
+  }
+  activeWeekId = w.id;
+  pendingDeleteWeek = false;
+  const okHtml = weekHtmlSet(w.id, lastOptHtml);
+  const ok = persistWeeks();
+  renderSaveBox();
+  renderWeekTab();
+  track("week_save", { mode });
+  showMsg("weekSaveMsg", ok ? (okHtml ? msg : msg + "（計画の詳細は、容量不足で保存できませんでした）") : "この端末に保存できませんでした（ブラウザの設定を確認してください）。④実績タブで書き出してください", ok, 9000);
+}
+
+/* --- ④実績タブ --- */
+function loadActuals() { const w = activeWeek(); return w ? w.actual.act : []; }
+function loadCooks() { const w = activeWeek(); return w ? w.actual.cooks : []; }
+function loadGreat() { const w = activeWeek(); return w ? w.actual.great : []; }
+// 料理の選択肢は、その週のジャンルのレシピだけに絞る（ジャンル指定なしなら全レシピ）
+function cookOptionsHtml(genre) {
   const genres = [["カレー", "カレー・シチュー"], ["サラダ", "サラダ"], ["デザート", "デザート・ドリンク"]];
-  const list = (RR && RR.length) ? RR : RECIPES;
+  const list = genre ? RECIPES.filter(r => r.genre === genre) : RECIPES;
   return `<option value="">未記録</option><option value="__none__">作らなかった</option>` + genres.map(([g, name]) => {
     const rs = list.filter(r => r.genre === g).sort((a, b) => b.count - a.count);
     return rs.length ? `<optgroup label="${esc(name)}">${rs.map(r => `<option value="${esc(r.jp)}">${esc(r.label)}（${r.count}個）</option>`).join("")}</optgroup>` : "";
   }).join("");
 }
-function dailyHtml(dayTot, P, RR) {
+// 最適化計算の結果に出す、曜日ごとの予測だけの表（実績は④実績タブで記録する）
+function dailyPredHtml(dayTot) {
   let cum = 0;
   const th = "padding:4px 6px;text-align:right;color:var(--pks-text-dim);border-bottom:1px solid var(--pks-border);white-space:nowrap;";
   const td = "padding:4px 6px;text-align:right;color:var(--pks-text);border-bottom:1px solid rgba(169,142,232,0.12);white-space:nowrap;";
-  const rows = dayTot.map((v, d) => {
+  const rows = dayTot.map((v, d) => { cum += v; return `<tr><td style="${td}text-align:left;">${DAY_NAMES[d]}</td><td style="${td}">${fmtE(v)}</td><td style="${td}font-weight:700;">${fmtE(cum)}</td></tr>`; }).join("");
+  return `<div class="pks-result-section-title">曜日ごとのエナジー（予測）</div>
+    <div style="overflow-x:auto;"><table style="border-collapse:collapse;font-size:11px;min-width:100%;"><thead><tr><th style="${th}text-align:left;">曜日</th><th style="${th}">その日</th><th style="${th}">累計</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="pks-note" style="margin:6px 0 0;">実績を記録するには、上の「この結果を保存」で週として保存し、④実績タブで入力してください。</p>`;
+}
+function weekDailyHtml(w) {
+  let cum = 0;
+  const th = "padding:4px 6px;text-align:right;color:var(--pks-text-dim);border-bottom:1px solid var(--pks-border);white-space:nowrap;";
+  const td = "padding:4px 6px;text-align:right;color:var(--pks-text);border-bottom:1px solid rgba(169,142,232,0.12);white-space:nowrap;";
+  const rows = w.plan.dayTot.map((v, d) => {
     cum += v;
     return `<tr data-cum="${Math.round(cum)}"><td style="${td}text-align:left;">${DAY_NAMES[d]}</td><td style="${td}">${fmtE(v)}</td><td style="${td}font-weight:700;">${fmtE(cum)}</td>
       <td style="${td}"><input type="number" data-d="${d}" inputmode="numeric" placeholder="累計" oninput="onActualInput(this)" style="width:96px;padding:4px 6px;text-align:right;"></td>
       <td class="actDay" style="${td}"></td><td class="actDiff" style="${td}"></td></tr>`;
   }).join("");
-  const opts = cookOptionsHtml(RR);
+  const opts = cookOptionsHtml(w.plan.genre);
   const cookRows = DAY_NAMES.map((dn, d) => `<tr><td style="${td}text-align:left;vertical-align:top;">${dn}</td>${[0, 1, 2].map(b => {
-    const m = 3 * d + b, j = P ? P[m] : -1, plan = (j >= 0 && RR) ? RR[j] : null;
+    const m = 3 * d + b, plan = w.plan.meals[m];
     return `<td style="${td}text-align:left;white-space:normal;min-width:132px;"><select data-m="${m}" onchange="onCookInput(this)" style="width:100%;font-size:11px;">${opts}</select>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;margin-top:2px;">
         <div class="cookHint" data-plan="${plan ? esc(plan.jp) : ""}" data-plan-label="${plan ? esc(plan.label) : ""}" style="font-size:10px;color:var(--pks-text-dim);">予定：${plan ? esc(plan.label) : "なし"}</div>
@@ -1951,17 +2274,90 @@ function dailyHtml(dayTot, P, RR) {
   return `<div class="pks-result-section-title">曜日ごとのエナジー（予測）と実績</div>
     <div style="overflow-x:auto;"><table id="dailyTbl" style="border-collapse:collapse;font-size:11px;min-width:100%;">
     <thead><tr><th style="${th}text-align:left;">曜日</th><th style="${th}">その日<br>（予測）</th><th style="${th}">累計<br>（予測）</th><th style="${th}">累計<br>（実績を入力）</th><th style="${th}">その日<br>（実績・自動）</th><th style="${th}">累計との差</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <p class="pks-note" style="margin:6px 0 0;">実績には、その日が終わった時点の週の累計エナジーを入力してください。その日の実績は「当日の累計 − 前日の累計」で自動計算します（前日が未入力の日は空欄）。実績はこの端末に保存されます。</p>
+    <p class="pks-note" style="margin:6px 0 0;">実績には、その日が終わった時点の週の累計エナジーを入力してください。その日の実績は「当日の累計 − 前日の累計」で自動計算します（前日が未入力の日は空欄）。入力はこの週の記録に自動で保存されます。</p>
     <div class="pks-result-section-title">実際に作った料理の記録</div>
     <div id="cookSum" style="font-size:12px;line-height:1.8;color:var(--pks-text);margin-bottom:8px;"></div>
     <div style="overflow-x:auto;"><table id="cookTbl" style="border-collapse:collapse;font-size:11px;min-width:100%;">
     <thead><tr><th style="${th}text-align:left;">曜日</th><th style="${th}text-align:left;">朝</th><th style="${th}text-align:left;">昼</th><th style="${th}text-align:left;">夜</th></tr></thead><tbody>${cookRows}</tbody></table></div>
-    <p class="pks-note" style="margin:6px 0 0;">料理を選ぶと、「大成功」にチェックを付けられます。選べる料理は、条件①で選んだジャンルだけです。</p>`;
+    <p class="pks-note" style="margin:6px 0 0;">料理を選ぶと、「大成功」にチェックを付けられます。選べる料理は、その週のジャンルだけです（ジャンル指定なしの週は全ジャンル）。</p>`;
+}
+function renderWeekTab() {
+  const box = document.getElementById("weekPanel");
+  if (!box) return;
+  if (!weeks.length) {
+    box.innerHTML = `<div class="pks-saved-empty">まだ保存された週がありません。③の最適化計算の結果の上にある「新しい週として保存」を押すと、ここで実績を記録できます。</div>`;
+    return;
+  }
+  const w = activeWeek() || weeks[0];
+  activeWeekId = w.id;
+  const sel = `<div class="field"><label for="weekSel">記録する週</label><div class="pks-sw"><select id="weekSel" onchange="onWeekSelect(this.value)">${weeks.map(x => `<option value="${esc(x.id)}"${x.id === w.id ? " selected" : ""}>${esc(x.name)}（${esc(new Date(x.savedAt).toLocaleDateString("ja-JP"))}保存）</option>`).join("")}</select></div></div>`;
+  const html = weekHtmlGet(w.id);
+  box.innerHTML = `${sel}
+    <div class="pks-surplus" style="margin-top:0;"><div class="pks-surplus-label">この週の計画（週間エナジーの予測）</div><div class="pks-surplus-val">${fmtE(w.plan.total)}</div>
+      <div class="pks-surplus-desc">${w.plan.genre ? esc(w.plan.genre) + "の週" : "ジャンル指定なし"}</div></div>
+    <div class="pks-row2" style="margin-top:10px;align-items:end;">
+      <div class="field" style="margin:0;"><label for="weekRename">週の名前</label><input type="text" id="weekRename" maxlength="30" value="${esc(w.name)}"></div>
+      <button class="pks-btn-secondary" type="button" onclick="renameWeek()" style="margin:0;">名前を変更</button></div>
+    ${weekDailyHtml(w)}
+    <div style="margin-top:8px;">
+      <button class="pks-del-btn" type="button" id="actualDelBtn" onclick="askDeleteActuals()">この週の実績をすべて削除</button>
+      <div id="actualDelConfirm" class="pks-delall-confirm pks-hidden">
+        <p>この週に入力した「毎日のエナジーの実績」と「実際に作った料理の記録（大成功のチェックを含む）」をすべて削除します。計画は残ります。元に戻せません。削除してもいいですか？</p>
+        <div class="pks-saved-actions"><button class="pks-del-btn danger" type="button" onclick="confirmDeleteActuals()">削除する</button><button class="pks-del-btn cancel" type="button" onclick="cancelDeleteActuals()">やめる</button></div>
+      </div>
+      <div id="actualDelMsg" class="pks-save-msg"></div>
+    </div>
+    <details class="pks-details"><summary>保存した計画の詳細（編成・献立・食材）</summary>${html || `<div class="pks-saved-empty">計画の詳細は保存されていません。</div>`}</details>
+    <div style="margin-top:12px;">
+      ${pendingDeleteWeek
+        ? `<div class="pks-delall-confirm"><p>「${esc(w.name)}」を、計画と実績ごと削除します。元に戻せません。よろしいですか？</p>
+            <div class="pks-saved-actions"><button class="pks-del-btn danger" type="button" onclick="confirmDeleteWeek()">この週を削除する</button><button class="pks-del-btn cancel" type="button" onclick="cancelDeleteWeek()">やめる</button></div></div>`
+        : `<button class="pks-danger-link" type="button" onclick="askDeleteWeek()">この週を削除</button>`}
+    </div>
+    <div id="weekMsg" class="pks-save-msg"></div>`;
+  syncActuals();
+}
+function onWeekSelect(id) { activeWeekId = id; pendingDeleteWeek = false; persistWeeks(); renderWeekTab(); renderSaveBox(); }
+function renameWeek() {
+  const w = activeWeek(); if (!w) return;
+  const v = (document.getElementById("weekRename")?.value || "").trim().slice(0, 30);
+  if (!v) { showMsg("weekMsg", "名前を入力してください", false); return; }
+  w.name = v; persistWeeks(); renderWeekTab(); renderSaveBox();
+  showMsg("weekMsg", "名前を変更しました");
+}
+function askDeleteWeek() { pendingDeleteWeek = true; renderWeekTab(); }
+function cancelDeleteWeek() { pendingDeleteWeek = false; renderWeekTab(); }
+function confirmDeleteWeek() {
+  const w = activeWeek(); pendingDeleteWeek = false;
+  if (!w) { renderWeekTab(); return; }
+  weeks = weeks.filter(x => x.id !== w.id);
+  weekHtmlDel(w.id);
+  activeWeekId = weeks.length ? weeks[0].id : null;
+  try { if (!activeWeekId) localStorage.removeItem(WEEK_ACTIVE_KEY); } catch (e) { /* 何もしない */ }
+  const ok = persistWeeks();
+  renderWeekTab(); renderSaveBox();
+  showMsg("weekMsg", ok ? `「${w.name}」を削除しました` : "削除しましたが、この端末への保存に失敗しました", ok);
+}
+// 実績（毎日のエナジー・料理の記録・大成功のチェック）の一括削除。確認は画面内で行う（confirm()が使えない環境でも動くように）
+function askDeleteActuals() {
+  document.getElementById("actualDelConfirm")?.classList.remove("pks-hidden");
+  document.getElementById("actualDelBtn")?.classList.add("pks-hidden");
+}
+function cancelDeleteActuals() {
+  document.getElementById("actualDelConfirm")?.classList.add("pks-hidden");
+  document.getElementById("actualDelBtn")?.classList.remove("pks-hidden");
+}
+function confirmDeleteActuals() {
+  const w = activeWeek(); if (!w) return;
+  w.actual = { act: [], cooks: [], great: [] };
+  persistWeeks();
+  renderWeekTab();
+  showMsg("actualDelMsg", "この週の実績をすべて削除しました");
 }
 function onActualInput(el) {
-  const a = loadActuals();
-  a[+el.dataset.d] = el.value;
-  try { localStorage.setItem(ACT_KEY, JSON.stringify(a)); } catch (e) { /* 保存できなくても動作は続ける */ }
+  const w = activeWeek(); if (!w) return;
+  w.actual.act[+el.dataset.d] = el.value;
+  persistWeeks();
   syncActuals();
 }
 function syncActuals() {
@@ -1984,18 +2380,16 @@ function syncActuals() {
   });
   syncCooks();
 }
-const GREAT_KEY = "pks_opt_great_v1";   // 料理実績で大成功だった食事（食事21回分。true/false）
-function loadGreat() { try { const a = JSON.parse(localStorage.getItem(GREAT_KEY) || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
 function onCookInput(el) {
-  const a = loadCooks();
-  a[+el.dataset.m] = el.value;
-  try { localStorage.setItem(COOK_KEY, JSON.stringify(a)); } catch (e) { /* 保存できなくても動作は続ける */ }
+  const w = activeWeek(); if (!w) return;
+  w.actual.cooks[+el.dataset.m] = el.value;
+  persistWeeks();
   syncCooks();
 }
 function onGreatInput(el) {
-  const a = loadGreat();
-  a[+el.dataset.m] = !!el.checked;
-  try { localStorage.setItem(GREAT_KEY, JSON.stringify(a)); } catch (e) { /* 保存できなくても動作は続ける */ }
+  const w = activeWeek(); if (!w) return;
+  w.actual.great[+el.dataset.m] = !!el.checked;
+  persistWeeks();
   syncCooks();
 }
 // 料理の記録を画面に反映し、予定21食に対する進み具合（作成済み・あと作る予定・予定と違う記録）をまとめる
@@ -2003,55 +2397,148 @@ function syncCooks() {
   const a = loadCooks(), gr = loadGreat();
   const big = new Set(RECIPES.filter(r => r.count >= PRIO_MIN_COUNT).map(r => r.jp));
   const labelOf = jp => { const r = RECIPES.find(x => x.jp === jp); return r ? r.label : jp; };
-  let made = 0, none = 0, unrec = 0, same = 0, great = 0, nBig = 0, remainN = 0;
-  const remain = new Map(), off = [];
-  document.querySelectorAll("#cookTbl select").forEach(sel => {
+  // 記録の反映（選べるジャンルを変えたあとでも、記録済みの料理は消さない）
+  const info = [...document.querySelectorAll("#cookTbl select")].map(sel => {
     const m = +sel.dataset.m, v = a[m] || "";
-    if (v && v !== "__none__" && ![...sel.options].some(o => o.value === v)) {   // 選べるジャンルを変えたあとでも、記録済みの料理は消さない
+    if (v && v !== "__none__" && ![...sel.options].some(o => o.value === v)) {
       const op = document.createElement("option"); op.value = v; op.textContent = labelOf(v); sel.appendChild(op);
     }
     sel.value = [...sel.options].some(o => o.value === v) ? v : "";
     const hint = sel.parentElement.querySelector(".cookHint");
-    const plan = hint ? hint.dataset.plan : "", planLabel = hint ? hint.dataset.planLabel : "";
     const cb = sel.parentElement.querySelector(".cookGreat");
     const cooked = sel.value !== "" && sel.value !== "__none__";
     if (cb) { cb.disabled = !cooked; cb.checked = cooked && !!gr[m]; }
-    const match = sel.value !== "" && (sel.value === "__none__" ? plan === "" : sel.value === plan);
-    const who = DAY_NAMES[Math.floor(m / 3)] + MEAL_NAMES[m % 3];
-    if (sel.value === "") {
-      unrec++;
-      if (plan) { remainN++; remain.set(planLabel, (remain.get(planLabel) || 0) + 1); }
-    } else if (cooked) {
-      made++;
-      if (big.has(sel.value)) nBig++;
-      if (cb && cb.checked) great++;
-      if (match) same++; else off.push(`${who}：${labelOf(sel.value)}（予定：${planLabel || "なし"}）`);
-    } else {
-      none++;
-      if (plan) off.push(`${who}：作らなかった（予定：${planLabel}）`);
-    }
-    if (hint) hint.style.color = match ? "var(--pks-green)" : "var(--pks-text-dim)";
+    return { sel, m, d: Math.floor(m / 3), hint, cb, cooked, plan: hint ? hint.dataset.plan : "", planLabel: hint ? hint.dataset.planLabel : "" };
   });
+  // その日に作る予定の料理（同じ日なら、予定と別の食事に作っても「予定どおり」とする）
+  const left = Array.from({ length: 7 }, () => new Map());
+  info.forEach(x => { if (x.plan) left[x.d].set(x.plan, (left[x.d].get(x.plan) || 0) + 1); });
+  const take = x => { const c = left[x.d].get(x.sel.value) || 0; if (c > 0) { left[x.d].set(x.sel.value, c - 1); return true; } return false; };
+  const matched = new Set();
+  info.forEach(x => { if (x.cooked && x.sel.value === x.plan && take(x)) matched.add(x.m); });                  // まず、予定の食事どおりのものを確定
+  info.forEach(x => { if (x.cooked && !matched.has(x.m) && take(x)) matched.add(x.m); });                    // 次に、同じ日の別の食事に作ったもの
+  info.forEach(x => { if (x.sel.value === "__none__" && x.plan === "") matched.add(x.m); });
+  let made = 0, none = 0, unrec = 0, same = 0, great = 0, nBig = 0, other = 0;
+  info.forEach(x => {
+    if (x.sel.value === "") unrec++;
+    else if (x.cooked) {
+      made++;
+      if (big.has(x.sel.value)) nBig++;
+      if (x.cb && x.cb.checked) great++;
+      if (matched.has(x.m)) same++; else other++;
+    } else { none++; if (!matched.has(x.m)) other++; }
+    if (x.hint) x.hint.style.color = matched.has(x.m) ? "var(--pks-green)" : "var(--pks-text-dim)";
+  });
+  // あと作る予定の料理：その日の予定のうち、まだ作っていないもの（記録のない食事の数まで）
+  const remain = new Map(); let remainN = 0;
+  for (let d = 0; d < 7; d++) {
+    let u = info.filter(x => x.d === d && x.sel.value === "").length;
+    for (const [jp, c] of left[d]) for (let q = 0; q < c && u > 0; q++, u--) { const lb = labelOf(jp); remain.set(lb, (remain.get(lb) || 0) + 1); remainN++; }
+  }
   const el = document.getElementById("cookSum");
   if (!el) return;
   const remainList = [...remain].sort((x, y) => y[1] - x[1]).map(([n, c]) => `・${esc(n)} ×${c}`).join("<br>");
-  el.innerHTML = `<div><b>作成済み ${made}/21食</b>（予定どおり ${same}食 ／ 予定と違う ${off.length}食）　作らなかった ${none}食 ／ 未記録 ${unrec}食</div>
+  el.innerHTML = `<div><b>作成済み ${made}/21食</b>（予定どおり ${same}食 ／ 予定と違う ${other}食）　作らなかった ${none}食 ／ 未記録 ${unrec}食</div>
     <div>大成功 ${great}/${made}食 ／ 食材数${PRIO_MIN_COUNT}個以上の料理 ${nBig}食</div>
-    <div style="margin-top:4px;"><b>あと作る予定の料理</b>（未記録の予定 ${remainN}食）<br>${remainList || "なし"}</div>
-    <div style="margin-top:4px;"><b>予定と違う記録</b><br>${off.length ? off.map(t => "・" + esc(t)).join("<br>") : "なし"}</div>`;
+    <div style="margin-top:4px;"><b>あと作る予定の料理</b>（${remainN}食）<br>${remainList || "なし"}</div>`;
 }
 
-/* ===== 最適化結果の保持 ===== */
-const RESULT_KEY = "pks_opt_result_v2";   // 実績欄の形式を変えたので、旧版の保存結果は読み込まない
-function saveResult(html) { try { localStorage.setItem(RESULT_KEY, JSON.stringify({ t: Date.now(), html })); } catch (e) { /* 保存できなくても動作は続ける */ } }
-function restoreResult() {
+/* --- 週の記録の書き出し・読み込み --- */
+function buildWeeksJSON() {
+  return JSON.stringify({ app: "pokesleep-energy-optimizer", type: "weeks", version: 1, exportedAt: new Date().toISOString(),
+    weeks: weeks.map(w => Object.assign({}, w, { html: weekHtmlGet(w.id) })) }, null, 2);
+}
+function weeksExportDownload() {
+  if (!weeks.length) { showMsg("weekBkMsg", "書き出す週がありません", false); return; }
   try {
-    const o = JSON.parse(localStorage.getItem(RESULT_KEY) || "null");
-    if (!o || !o.html) return;
-    document.getElementById("optResult").innerHTML =
-      `<p class="pks-note">前回の計算結果（${new Date(o.t).toLocaleString("ja-JP")}）を表示しています。条件を変えたら、もう一度「最適化する」を押してください。</p>` + o.html;
-    syncActuals();
-  } catch (e) { /* 何もしない */ }
+    const blob = new Blob([buildWeeksJSON()], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const ymd = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    a.href = url;
+    a.download = `pokesleep_weeks_${ymd}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showMsg("weekBkMsg", "ファイルを書き出しました。保存されない場合は「JSONをコピーする」をお試しください", true, 7000);
+  } catch (e) {
+    console.warn(e);
+    showMsg("weekBkMsg", "ファイルの書き出しに失敗しました。「JSONをコピーする」をお試しください", false, 7000);
+  }
+}
+async function weeksExportCopy() {
+  if (!weeks.length) { showMsg("weekBkMsg", "コピーする週がありません", false); return; }
+  const json = buildWeeksJSON();
+  const ta = document.getElementById("weekExportText");
+  try {
+    await navigator.clipboard.writeText(json);
+    showMsg("weekBkMsg", "JSONをコピーしました。メモ帳などに貼り付けて保管してください", true, 7000);
+  } catch (e) {
+    if (ta) { ta.value = json; ta.classList.remove("pks-hidden"); ta.focus(); ta.select(); }
+    showMsg("weekBkMsg", "自動コピーできませんでした。下のテキストを全選択してコピーしてください", false, 9000);
+  }
+}
+function weeksImportText(text) {
+  let o;
+  try { o = JSON.parse(text); }
+  catch (e) { showMsg("weekBkMsg", "JSONとして読み込めませんでした。内容をご確認ください", false, 7000); return false; }
+  const arr = o && typeof o === "object" && Array.isArray(o.weeks) ? o.weeks : null;
+  if (!arr) { showMsg("weekBkMsg", "対応していない形式のデータです", false, 7000); return false; }
+  let added = 0, dup = 0, invalid = 0, over = 0;
+  for (const raw of arr) {
+    const w = sanitizeWeek(raw);
+    if (!w) { invalid++; continue; }
+    if (weeks.some(x => x.id === w.id)) { dup++; continue; }
+    if (weeks.length >= WEEKS_MAX) { over++; continue; }
+    weeks.push(w);
+    if (raw && typeof raw.html === "string" && raw.html) weekHtmlSet(w.id, cleanSavedHtml(raw.html));
+    added++;
+  }
+  weeks.sort((a, b) => b.savedAt - a.savedAt);
+  if (!activeWeekId && weeks.length) activeWeekId = weeks[0].id;
+  const ok = persistWeeks();
+  renderWeekTab(); renderSaveBox();
+  const parts = [`${added}週を追加`];
+  if (dup) parts.push(`同じ週${dup}件はスキップ`);
+  if (invalid) parts.push(`不正なデータ${invalid}件はスキップ`);
+  if (over) parts.push(`上限（${WEEKS_MAX}週）超過${over}件はスキップ`);
+  if (!ok) parts.push("※この端末には保存できませんでした");
+  showMsg("weekBkMsg", parts.join("／"), ok && added > 0, 9000);
+  return true;
+}
+function weeksImportFile(input) {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  if (f.size > 10 * 1024 * 1024) { showMsg("weekBkMsg", "ファイルが大きすぎます（10MBまで）", false); input.value = ""; return; }
+  const reader = new FileReader();
+  reader.onload = () => { weeksImportText(String(reader.result)); input.value = ""; };
+  reader.onerror = () => { showMsg("weekBkMsg", "ファイルを読み込めませんでした", false); input.value = ""; };
+  reader.readAsText(f);
+}
+function weeksImportTextarea() {
+  const ta = document.getElementById("weekImportText");
+  const text = (ta?.value || "").trim();
+  if (!text) { showMsg("weekBkMsg", "JSONを貼り付けてください", false); return; }
+  if (weeksImportText(text) && ta) ta.value = "";
+}
+
+/* ===== 最適化結果の保持（最後の1回分。実績の記録は「週」に保存する）===== */
+const RESULT_KEY = "pks_opt_result_v3";   // 旧版（v2）は、結果の中に実績欄があったので、別のキーにした
+const STOCK_RESULT_KEY = "pks_stock_result_v1";   // 備蓄計算の結果（最適化計算とは別に保存）
+function saveResult(html, key, plan) { try { localStorage.setItem(key || RESULT_KEY, JSON.stringify({ t: Date.now(), html, plan: plan || null })); } catch (e) { /* 保存できなくても動作は続ける */ } }
+function restoreResult() {
+  for (const [key, id, label] of [[RESULT_KEY, "optResult", "最適化する"], [STOCK_RESULT_KEY, "stockResult", "備蓄を決める"]]) {
+    try {
+      const o = JSON.parse(localStorage.getItem(key) || "null");
+      const host = document.getElementById(id);
+      if (!o || !o.html || !host) continue;
+      host.innerHTML =
+        `<p class="pks-note">前回の計算結果（${new Date(o.t).toLocaleString("ja-JP")}）を表示しています。条件を変えたら、もう一度「${label}」を押してください。</p>` + o.html;
+      if (key === RESULT_KEY && o.plan) { lastOptPlan = o.plan; lastOptHtml = o.html; }
+    } catch (e) { /* 何もしない */ }
+  }
+  renderSaveBox();
 }
 
 /* ===== ①条件の保存・復元（前回の入力を次回も使う）===== */
@@ -2064,7 +2551,7 @@ function saveCond() {
     const f = {};
     for (const id of COND_FIELDS) { const el = document.getElementById(id); if (el) f[id] = el.value; }
     const favs = [...document.querySelectorAll("#enFavs input:checked")].map(x => x.value);
-    localStorage.setItem(COND_KEY, JSON.stringify({ camp: campTicket, sleepTap, favs, f }));
+    localStorage.setItem(COND_KEY, JSON.stringify({ camp: campTicket, sleepTap, noSleepHeal, potSwap, favs, f }));
   } catch (e) { /* 保存できなくても動作は続ける */ }
 }
 function loadCond() {
@@ -2073,6 +2560,8 @@ function loadCond() {
   if (o && typeof o === "object") {
     campTicket = !!o.camp;
     sleepTap = !!o.sleepTap;
+    noSleepHeal = !!o.noSleepHeal;
+    potSwap = o.potSwap === undefined ? true : !!o.potSwap;
     for (const [id, v] of Object.entries(o.f || {})) {
       const el = document.getElementById(id);
       if (!el || !COND_FIELDS.includes(id)) continue;
@@ -2084,6 +2573,8 @@ function loadCond() {
   }
   document.getElementById("campToggleWrap")?.classList.toggle("on", campTicket);
   document.getElementById("sleepTapToggleWrap")?.classList.toggle("on", sleepTap);
+  document.getElementById("noSleepHealToggleWrap")?.classList.toggle("on", noSleepHeal);
+  document.getElementById("potSwapToggleWrap")?.classList.toggle("on", potSwap);
   onModeChange();
   onStockInputChange();
   if (!condReady) {
@@ -2377,6 +2868,7 @@ function getSettings() {
   const exMode = (mode === "wakakusa" || mode === "cyan") ? mode : "normal";   // EXステージだけ、メイン・サブの設定が別になる
   const ex = { mode: exMode, main: val("enMain"), sub1: val("enSub1"), sub2: val("enSub2"), buff: val("enExBuff") || "berry" };
   return {
+    noSleepHeal, potSwap,
     field: Math.max(0, num("enField", 0)) / 100,
     pot: Math.max(0, Math.floor(num("enPot", 15))),
     recipeLv: Math.min(70, Math.max(1, Math.round(num("enRecipeLv", 30)))),
@@ -2457,6 +2949,7 @@ function renderEnergySettings() {
   renderRecipeLvList();
   ensureRecipeBackupUI();   // レシピレベルのバックアップ用ボタンを差し込む
   ensurePriorityUI();       // 最適化の方針の選択欄を差し込む
+  ensureStockBackupUI();    // 備蓄の書き出し・読み込み欄を差し込む
   renderStockInputs();
   loadCond();
 }
@@ -2583,11 +3076,14 @@ function roleTags(c) {
   if (c.kind === "ingGet" || c.kind === "gift" || c.kind === "plus") t.push("食材ゲット");
   if (c.kind === "assist") t.push("食材ゲット＋大成功率");
   if (c.kind === "helpSup") t.push("おてつだい即完了");
+  if (c.kind === "cover") t.push("おてつだい即完了＋スキル発動ボーナス");
   if (c.kind === "boost") t.push("全員のおてつだい即完了");
   if (c.skillType === "たくわえる") t.push("たくわえる（期待値）");
   if (c.kind === "heal2") t.push("2匹回復＋おてつだい完了");
   if (c.kind === "cheer") t.push("味方回復");
   if (c.kind === "cc") t.push("料理チャンス");
+  if (c.kind === "nightmare") t.push("ナイトメア（エナジー＋あく以外のげんき−12）");
+  if (c.kind === "advance") t.push("鍋容量アップ＋大成功率");
   if (c.kind === "pot") t.push("鍋容量アップ");
   if (c.kind === "ingsel") t.push("食材セレクト");
   if (c.kind === "eS" || c.kind === "eM" || c.kind === "eSR") t.push("エナジーチャージ");
@@ -2600,7 +3096,18 @@ function roleTags(c) {
 
 // 曜日ごとの編成の中に、朝・昼・夜の献立を入れて表示する
 const MEAL_NAMES = ["朝", "昼", "夜"];
-function scheduleHtml(sched, C, P, RR) {
+function retireHtml(ev, C) {
+  const byI = new Map();
+  for (const e of ev) { if (!byI.has(e.i)) byI.set(e.i, []); byI.get(e.i).push(e); }
+  const lines = [];
+  for (const [i, list] of byI) {
+    const need = list.filter(e => e.need > 0);
+    if (!need.length) { lines.push(`${esc(C[i].label)}：${MEAL_NAMES[list[0].m % 3]}ごはんの鍋拡張が不要なので、この時間帯の最初から${esc(C[list[0].sub].label)}と交代`); continue; }
+    for (const e of need) lines.push(`${esc(C[i].label)}：${MEAL_NAMES[e.m % 3]}ごはんの鍋拡張が約${Math.max(1, Math.ceil(e.n - 1e-9))}回発動したら（この時間帯の開始から約${e.h.toFixed(1)}時間後）${esc(C[e.sub].label)}と交代`);
+  }
+  return `<div class="pks-sched-line" style="color:var(--pks-green);font-size:11px;">🔁 ${lines.join("<br>🔁 ")}</div>`;
+}
+function scheduleHtml(sched, C, P, RR, retire) {
   let html = "";
   for (let d = 0; d < 7; d++) {
     const parts = [];
@@ -2608,6 +3115,8 @@ function scheduleHtml(sched, C, P, RR) {
       const m = 3 * d + b, j = P ? P[m] : -1;
       parts.push(`<div class="pks-sched-line" style="color:var(--pks-star-soft);"><b>🍽 ${MEAL_NAMES[b]}</b>${j >= 0 ? esc(RR[j].label) : "なし（食材が足りない）"}</div>`);
       parts.push(`<div class="pks-sched-line"><b>${BLOCK_LABELS[b]}</b>${sched[m].map(i => esc(C[i].label)).join("、")}</div>`);
+      const rv = (retire || []).filter(e => e.d === d && e.bi === b);
+      if (rv.length) parts.push(retireHtml(rv, C));
     }
     html += `<div class="pks-pb-card" style="margin-top:6px;"><div class="pks-pb-name">${DAY_NAMES[d]}</div>${parts.join("")}</div>`;
   }
@@ -2615,9 +3124,9 @@ function scheduleHtml(sched, C, P, RR) {
 }
 
 /* ===== 食材の集計表（どの個体が、どの食材を1週間で何個集めるか）===== */
-function ingTableHtml(search, C, set, dish, plan) {
+function ingTableHtml(search, C, set, dish, plan, opts) {
   if (dish.status !== "optimal") return "";
-  const simT = simulate(search.best, C, set, true);
+  const simT = simulate(search.best, C, set, true, opts);
   const cols = C.map((c, i) => i).filter(i => simT.onHours[i] > 0);
   const useStock = set.stockTotal > 0 && dish.stock;
   const usedR = new Float64Array(KN), usedE = new Float64Array(KN);   // 使用：レシピ食材（必須）／すきま食材（なべの余り枠）
@@ -2652,23 +3161,28 @@ function ingTableHtml(search, C, set, dish, plan) {
   return h;
 }
 
-function renderOptResult(search, C, set, R, warnings) {
+function renderOptResult(search, C, set, R, warnings, compact) {   // compact=true：画面に出さず、{html,total}を返す（実績の入力欄・共通の注意書きは省く）
   const host = document.getElementById("optResult");
   const best = search.bestEv, base0 = search.baseline || search.bestEv;
   // 食材が集まる時間を考えて、「その食事の時点までに集まった食材（＋備蓄）」だけで作れる献立にする
-  const tl = timelinePlan(search.best, C, set, R, best, 30000);
+  const tl0 = timelinePlan(search.best, C, set, R, best, 30000);
+  // 鍋拡張の交代ルール：必要な鍋拡張がたまったら、鍋拡張のポケモンを別のポケモンに交代させる。エナジーが上がるときだけ採用する
+  const sw = set.potSwap ? potSwapRefine(search.best, C, set, R, tl0) : null;
+  const tl = sw ? sw.tl : tl0;
+  const swOpts = sw ? sw.opts : null;
   const tlBase = (search.baselineSched && search.baselineSched !== search.best) ? timelinePlan(search.baselineSched, C, set, R, base0, 8000) : tl;
   const sim = tl.sim, dish = tl.dish;
   const bestTotal = sim.berryE + sim.skillE + dish.value;
   const baseTotal = tlBase.sim.berryE + tlBase.sim.skillE + tlBase.dish.value;
   const gain = baseTotal > 0 ? (bestTotal / baseTotal - 1) * 100 : 0;
   let html = `<div class="pks-panel">
-    <div class="pks-panel-title">⚡ 提案結果</div>
+    <div class="pks-mode-badge opt">${compact ? "⚡ この週の提案" : "⚡ 最適化計算の結果"}</div>
     <div class="pks-surplus">
       <div class="pks-surplus-label">週間エナジー（提案どおりに進めた場合の目安）</div>
       <div class="pks-surplus-val">${fmtE(bestTotal)}</div>
       <div class="pks-surplus-desc">最も良い「${set.teamSize}体固定の編成」 ${fmtE(baseTotal)} に対して ${gain >= 0 ? "+" : ""}${gain.toFixed(1)}%</div>
     </div>
+    ${sw ? `<div class="pks-extra-item" style="color:var(--pks-green);margin-top:8px;">🔁 鍋拡張の交代ルールを適用（適用しない場合より週間エナジー ${(sw.gain * 100).toFixed(1)}% 増）</div>` : ""}
     <div class="pks-result-section-title">内訳</div>
     <div class="pks-pb-row"><span class="pks-pb-ing">きのみ</span><span class="pks-pb-val">${fmtE(sim.berryE)}</span></div>
     <div class="pks-pb-row"><span class="pks-pb-ing">スキル（エナジーチャージ）</span><span class="pks-pb-val">${fmtE(sim.skillE)}</span></div>
@@ -2676,10 +3190,10 @@ function renderOptResult(search, C, set, R, warnings) {
     <div class="pks-pb-row"><span class="pks-pb-ing">追加食材（なべの余り枠）</span><span class="pks-pb-val">${fmtE(dish.extraVal || 0)}</span></div>`;
 
   const dayTot = DAY_NAMES.map((_, d) => sim.dayE[d] + dish.mealE[3 * d] + dish.mealE[3 * d + 1] + dish.mealE[3 * d + 2]);
-  html += dailyHtml(dayTot, dish.P, dish.R);
+  if (!compact) html += dailyPredHtml(dayTot);
   html += `<div class="pks-result-section-title">曜日ごとの編成と献立（${set.teamSize}枠・同じ時間帯のポケモンは同時に編成）</div>
-    <p class="pks-note" style="margin:0 0 4px;">各ごはんは、その時点までに集まった食材（と週末備蓄）だけで作れます。ごはんの下の編成が集めた食材は、次のごはん以降に使います。</p>
-    ${scheduleHtml(search.best, C, dish.P, dish.R)}`;
+    <p class="pks-note" style="margin:0 0 4px;">各ごはんは、その時点までに集まった食材（と週末備蓄）だけで作れます。ごはんの下の編成が集めた食材は、次のごはん以降に使います。🔁は鍋拡張の交代です。必要な回数だけ鍋拡張が発動したら、そのポケモンを別のポケモンと交代してください（その時間帯が終わるまで戻しません）。睡眠中は、「睡眠中も毎分タップする」がONのときだけ交代します（OFFのときは、睡眠チームは固定です）。</p>
+    ${scheduleHtml(search.best, C, dish.P, dish.R, sim.retire)}`;
 
   const rows = C.map((c, i) => ({ c, h: sim.onHours[i], e: sim.onHours[i] > 0 ? sim.eSum[i] / sim.onHours[i] : 0, n: sim.helpsTot[i] }))
     .filter(r => r.h > 0).sort((a, b) => b.h - a.h);
@@ -2717,7 +3231,7 @@ function renderOptResult(search, C, set, R, warnings) {
         <div style="font-size:12px;line-height:1.8;color:var(--pks-text);">${lines.length ? lines.join("<br>") : "作れる料理がありません（なべ容量や食材が不足）"}</div></div>`;
     };
     html += `<div class="pks-result-section-title">作る料理（21食）</div>${grp([18, 19, 20], "日曜の3食（大成功で3倍）")}${grp(Array.from({ length: 18 }, (_, m) => m), "月〜土の18食")}`;
-    html += ingTableHtml(search, C, set, dish, plan);
+    html += ingTableHtml(search, C, set, dish, plan, swOpts);
     const fmtList = arr => arr.map((v, k) => [v, k]).filter(x => x[0] >= 0.5).sort((a, b) => b[0] - a[0]).map(x => `${esc(ING_NAMES[x[1]])} ${Math.round(x[0])}個`).join("、");
     const exList = fmtList(dish.extra), stList = fmtList(dish.stock);
     if (exList) html += `<div class="pks-result-section-title">追加食材として入れる食材（なべの余り枠）</div><div class="pks-extra-item">${exList}</div>`;
@@ -2731,23 +3245,33 @@ function renderOptResult(search, C, set, R, warnings) {
     "なべ容量は「(基本容量×日曜2倍＋料理パワーアップS)×キャンプチケット1.5倍」で計算し、容量を超える食材数のレシピは作れません。料理パワーアップSは次の料理だけに効き、料理のたびにリセットされます（期待値で計算）",
     "最終エナジーは「(レシピ画面のエナジー＋追加食材の基礎エナジー)×フィールドボーナス×イベントボーナス」で、大成功は2倍（日曜3倍）がかかります。食材の数ボーナスとレシピレベルは、レシピ食材だけにかかります",
     "回復スキル・料理チャンスS・料理パワーアップS・エナジーチャージ・食材セレクト・きのみバースト系（ばけのかわ・りゅうせいぐん・みかづきのいのり含む）を反映しています。ミミッキュは大成功（3倍）が18%で起きる前提の期待値、ラティオスはドラゴンタイプの種類数とラティアスの編成、クレセリアはエスパータイプの種類数で獲得数が増えます。それ以外のスキル（保留中のゆびをふる・オールマイティー・きのみゾーンを含む）は含めていません（ページ下部の一覧を参照）。バリヤード・メタモンは、チームの他のポケモンからランダムにコピーする期待値（スキルレベルは自身の値）で計算しています",
+    "鍋拡張の交代ルール：時間帯ごとの主な食事（朝〜昼は昼ごはん、昼〜夜は夜ごはん、睡眠中は翌朝の朝ごはん）のなべ容量に必要な鍋拡張がたまったら、スキルとくいの鍋拡張ポケモン（料理パワーアップS・マジカルフレイム。きのみ・食材とくいは、きのみ・食材を集める役なので対象外）を、編成にいない別のポケモン（お手伝いで稼ぐ力が高い順）に交代させる前提でも計算し、エナジーが上がるときだけ採用します。睡眠中は交代できないものとして、睡眠チームは固定です。必要な量は、期待値どおり（余裕は持たせていません）です。実際のスキル発動は整数回なので、運が悪い週は、必要な鍋拡張に届かないことがあります",
+    "鍋拡張（料理パワーアップS・マジカルフレイム）の量は、スキルの発動回数の期待値（小数）×1回の増加量で計算しています。たとえば、期待値が0.6回で1回31個アップなら、約19個増えると見なします。実際の発動は整数回（0回か1回など）なので、計画より容量が少なくなる週もあります。交代の判定にも、同じ期待値を使っています",
     "スキルの発動率には「天井」（一定回数のお手伝いでスキルが出なければ、次で確定）を反映しています。上限は、スキルとくい・オールが「142000÷元のお手伝い時間（秒）」回（小数点以下は切り捨て）、それ以外が78回です",
     "ごはんは、起床後1時間・7時間・13時間に作る想定です。その時点までに集まった食材（期待値）と週末備蓄の合計が、それまでに使う食材の合計以上になるように、料理を決めています。月曜の朝は、集まった食材が少ないため、備蓄がないと作れないことがあります。最終日（日曜）の夜に集めた食材は、料理に使えません",
     "睡眠中にストックできるスキル発動は、スキルとくい・オールが最大2回、それ以外は最大1回として計算しています（睡眠中もタップする設定のときは制限しません）",
     "編成の探索は、前半は食材が集まる時間を考えない近似、後半は時間を簡易的に考えた評価で行い、上位の候補と最終案を厳しい評価で比べ直しています。そのため、編成は最適とは限りません",
     "食材ゲットSなどランダムな食材は期待値のため、実際の獲得数とはずれることがあります",
+    "伝説・幻ポケモン（エンテイ・ライコウ・スイクン・ダークライ・クレセリア・ミュウ・ミュウツー・ラティアス・ラティオス）は、同時に編成できません。ただし、ラティアスとラティオスの2体だけは同時に編成できます",
+    "ナイトメア（ダークライ）は、エナジー（エナジーチャージMの派生。フィールドボーナスあり）を得ると同時に、チームのあくタイプ以外のげんきを12下げます。マジカルフレイム（ムウマージ）は、なべ容量アップ（料理パワーアップSと同じ値）と、料理の大成功率アップ（Lv7で+5%、それ以外のレベルは料理チャンスSの半分として推定）の効果です。バリヤード・メタモンは、ナイトメア・いやしのはどう・りゅうせいぐん・サイコブレイクをコピーできません",
+    "おてつだいカバーS（ウインディ（ヒスイのすがた））は、チームのランダムな1匹（自分を含む）のおてつだいを即完了し（きのみ・食材のみ数えます）、対象のスキル確率に応じて、対象のスキルがもう1回発動する期待値を加えています。効果量は第三者の実測値で、公式の数値ではありません",
     "結果は目安です。実際のゲームとは差が出る場合があります",
     "計算バージョン：" + OPT_VERSION
   ];
+  if (set.noSleepHeal) notes.unshift("「睡眠による元気回復なし」で計算しています。起床時の回復は、睡眠チームにいたポケモンもボックスと同じ+5（上限100）だけで、げんきチャージ・げんきオール・げんきエールなどのスキルと、料理のたびの回復だけが頼りです");
   if (set.ex.mode !== "normal") notes.push(`EXモード（${set.ex.mode === "cyan" ? "シアンの砂浜EX" : "ワカクサ本島EX"}）：メイン=${set.ex.main}、サブ=${set.ex.sub1}・${set.ex.sub2}。好物以外のポケモンはお手伝い時間が長くなります`);
   if (set.priority === "cook") {
     const bigN = dish.P.filter(j => j >= 0 && dish.R[j].count >= PRIO_MIN_COUNT).length;
     notes.push(`料理優先モード：食材数${PRIO_MIN_COUNT}個以上の料理を、21食中${bigN}食で作る提案です。探索では、この食数にボーナス点を付けて最大にしたうえで、エナジーが最大になる編成を選んでいます。表示しているエナジーにはボーナスを含めていません。エナジー最大モードより、週合計が下がることがあります`);
   }
-  const all = notes.concat(warnings);
+  const all = compact ? warnings : notes.concat(warnings);
   html += `<div class="pks-extra-item" style="margin-top:12px;">${all.map(n => "・" + esc(n)).join("<br>")}</div></div>`;
+  if (compact) return { html, total: bestTotal, first: dish.P[0] >= 0 ? dish.R[dish.P[0]] : null };   // first=月曜朝の料理
+  lastOptPlan = { total: bestTotal, dayTot: dayTot.slice(), meals: dish.P.map(j => j >= 0 ? { jp: dish.R[j].jp, label: dish.R[j].label } : null), genre: set.genre || "" };
+  lastOptHtml = html;
   host.innerHTML = html;
-  saveResult(html); syncActuals();
+  saveResult(html, RESULT_KEY, lastOptPlan);
+  renderSaveBox();
   host.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
@@ -2789,7 +3313,7 @@ function* refineGen(search, C, set, R) {
       for (let y = 0; y < n; y++) {
         if (y === x) continue;
         const sc = swapAll(cur, x, y, filler);
-        if (sameSched(sc, cur)) continue;
+        if (sameSched(sc, cur) || !schedOk(sc, C)) continue;
         cheap.push({ sc, t: evaluatePlan(sc, C, set, R).total });
         if (cheap.length % 4 === 0) yield (round + (u / used.length) * 0.5) / 3;
       }
@@ -2822,7 +3346,7 @@ function* refineGen(search, C, set, R) {
 // ④最後に、厳しい評価で、1体ずつ入れ替えを試す（仕上げ）
 // 主要な役：好物のきのみ・食材とくい・料理チャンス・げんき回復（オール／みかづきのいのり）
 function isCoreRole(c, set) {
-  return (c.category === "きのみ" && c.isFav) || c.category === "食材" || c.kind === "cc" || c.kind === "all" || (c.kind === "bbGroup" && c.val > 0);
+  return (c.category === "きのみ" && c.isFav) || c.category === "食材" || c.kind === "cc" || c.kind === "advance" || c.kind === "all" || (c.kind === "bbGroup" && c.val > 0);
 }
 function* fullGen(C, set, R, effort, out) {
   const nAll = C.length, size = Math.max(1, Math.min(set.teamSize || TEAM_SIZE, nAll));
@@ -2832,7 +3356,7 @@ function* fullGen(C, set, R, effort, out) {
   out.coreCount = 0;
   if (set.scope !== "all") {
     const core = base.filter(i => isCoreRole(C[i], set));
-    if (core.length >= size && core.length < nAll) { base = core; out.coreCount = core.length; }
+    if (core.length >= size && core.length < nAll && maxValidTeamSize(core.map(i => C[i]), size) >= size) { base = core; out.coreCount = core.length; }
   }
   const n = base.length;
   const rnd = makeRng(20261110);
@@ -2848,12 +3372,13 @@ function* fullGen(C, set, R, effort, out) {
     for (let r = 0; r < restarts; r++) {
       const idx = base.slice();
       for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
-      let t = idx.slice(0, size), v = evalTeam(t);
+      let t = makeValidTeam(idx, C, size), v = evalTeam(t);
       for (let pass = 0; pass < 15; pass++) {
         let bv = v, bm = null;
         for (let pos = 0; pos < size; pos++) for (const y of base) {
           if (t.includes(y)) continue;
           const t2 = t.slice(); t2[pos] = y;
+          if (!teamOk(t2, C)) continue;
           const v2 = evalTeam(t2); evals++;
           if (v2 > bv * (1 + 1e-9)) { bv = v2; bm = [pos, y]; }
           if (evals % 3 === 0) yield { p: Math.min(0.3, 0.3 * evals / est), msg: out.coreCount ? "主要な役の候補で、固定の5体を探しています…" : "固定の5体を探しています…" };
@@ -2870,6 +3395,7 @@ function* fullGen(C, set, R, effort, out) {
     for (let pos = 0; pos < size; pos++) for (let y = 0; y < nAll; y++) {
       if (team.includes(y)) continue;
       const t2 = team.slice(); t2[pos] = y;
+      if (!teamOk(t2, C)) continue;
       const v2 = evalTeam(t2); evals++;
       if (v2 > scoreY[y]) scoreY[y] = v2;
       if (evals % 3 === 0) yield { p: Math.min(0.38, 0.3 + 0.08 * Math.min(1, evals / (evals + 1))), msg: "有力な候補を選んでいます…" };
@@ -2925,6 +3451,258 @@ function* bothGen(C, set, R, effort, out) {
   out.done = true;
 }
 
+/* ===== v7.6 追加：3ジャンル対応の備蓄（最悪ケース重視）===== */
+// 料理のジャンルは次の週にならないと決まらないが、備蓄は前の週末に用意する。
+// ①ジャンルごとに、そのジャンル専用の最適化（編成・備蓄）を行う
+// ②備蓄の候補（各ジャンルの専用備蓄・その平均）から出発し、食材を1〜8個ずつ付け替えながら、
+//   「3ジャンルの週間エナジーのうち、一番低いもの」が最大になる備蓄を探す（同点なら、3つの合計が大きいほう）
+// ③各ジャンルの編成は①のもの（そのジャンル専用の備蓄で探した編成）を使い、共通の備蓄で評価し直す
+const STOCK_GENRES = [["カレー", "カレー・シチュー"], ["サラダ", "サラダ"], ["デザート", "デザート・ドリンク"]];
+// 編成を固定して、備蓄なしの下準備をしておく（備蓄は、各食事の時点までに集まった食材の累計に足すだけなので、あとで差し替えられる）
+function stockEvalPrep(sched, C, setG, Rg) {
+  const base = Object.assign({}, setG, { stockVec: null, stockN: 0, stockManual: true });
+  const sim = simulate(sched, C, base, false);
+  const gs = expectedGreatSuccess(sim.acc);
+  const caps = mealCapacities(sim.accPot, base);
+  const T = buildTimeline(sim, gs, caps, base, Rg);
+  T.stockN = 0;
+  return { sim, T, cum0: Float64Array.from(T.cumSup), warm: null };
+}
+// 備蓄Sを使ったときの週間エナジー（軽量な評価）
+function stockEval(prep, S) {
+  const T = prep.T;
+  for (let m = 0; m < 21; m++) for (let k = 0; k < KN; k++) T.cumSup[m * KN + k] = prep.cum0[m * KN + k] + S[k];
+  LITE_WARM = prep.warm;
+  const P = litePlan(T);
+  prep.warm = LITE_WARM;
+  const r = tlEval(P, T);
+  return prep.sim.berryE + prep.sim.skillE + r.energy + r.extraVal;
+}
+function N0(set) { return set.stockN; }   // 備蓄の総数
+// 備蓄の下限Rqを守りながら、備蓄の候補cを総数N以内に整える（下限を超える分から減らす）
+function fitStock(c, Rq, N) {
+  const s = c.map((v, k) => Math.max(v, Rq[k]));
+  let sum = s.reduce((a, b) => a + b, 0);
+  while (sum > N) {
+    let kb = -1, ex = 0;
+    for (let k = 0; k < s.length; k++) if (s[k] - Rq[k] > ex) { ex = s[k] - Rq[k]; kb = k; }
+    if (kb < 0) break;
+    const d = Math.min(ex, sum - N); s[kb] -= d; sum -= d;
+  }
+  return s;
+}
+function* stockGen(C, set, effort, out, genres, useMonday) {   // genres=シミュレーションするジャンル（STOCK_GENRES の一部）
+  const gsList = [], ng = genres.length;
+  for (let gi = 0; gi < ng; gi++) {
+    const [g, gname] = genres[gi];
+    const setG = Object.assign({}, set, { genre: g });
+    const Rg = RECIPES.filter(r => r.genre === g);
+    const search = { done: false };
+    const gen = (set.scope === "both" ? bothGen : fullGen)(C, setG, Rg, effort, search);
+    for (let r = gen.next(); !r.done; r = gen.next()) yield { p: (gi + r.value.p) / ng * 0.7, msg: `（${gname}・${gi + 1}/${ng}）` + r.value.msg };
+    yield { p: (gi + 1) / ng * 0.7, msg: `（${gname}）専用の備蓄を計算しています…` };
+    const tl = timelinePlan(search.best, C, setG, Rg, search.bestEv, 3000);
+    gsList.push({ g, gname, setG, Rg, search, own: tl.sim.berryE + tl.sim.skillE + tl.dish.value, ownStock: tl.dish.stock, prep: stockEvalPrep(search.best, C, setG, Rg) });
+  }
+  // 月曜朝に大型料理モード：各ジャンルで、月曜朝に作る大型料理（食材数がPRIO_MIN_COUNT個以上）を1つずつ決め、その食材を備蓄の下限にする。
+  // ジャンルは1つしか起きないので、下限は、各ジャンルで必要な食材（月曜朝までに集まる分を引いた不足）のうち大きいほう（食材ごとの最大）
+  const warn = [];
+  let Rq = new Array(KN).fill(0), mondayInfo = null;
+  if (useMonday) {
+    const opts = gsList.map(x => { const cap0 = x.prep.T.cap[0]; const l = []; x.Rg.forEach((r, j) => { if (r.count >= PRIO_MIN_COUNT && r.count <= cap0) l.push(j); }); return l; });
+    const idxG = [];
+    gsList.forEach((x, i) => { if (opts[i].length) idxG.push(i); else warn.push(`${x.gname}は、月曜朝のなべ容量（${Math.round(x.prep.T.cap[0])}個）で作れる食材数${PRIO_MIN_COUNT}個以上の料理がないため、月曜朝の大型料理は対象外にしました。日曜に鍋拡張を持ち越すと、作れるようになります（①条件の「鍋拡張：日曜に追加した食材数」）`); });
+    let combos = [[]];
+    for (const i of idxG) { const next = []; for (const c of combos) for (const j of opts[i]) next.push(c.concat([[i, j]])); combos = next; }
+    let bestC = null;
+    for (const cb of combos) {
+      const rq = new Array(KN).fill(0); let sc = 0;
+      for (const [i, j] of cb) {
+        const x = gsList[i], need = x.Rg[j].need, sup0 = x.prep.sim.supBy;
+        for (let k = 0; k < KN; k++) rq[k] = Math.max(rq[k], Math.ceil(Math.max(0, need[k] - sup0[k]) - 1e-9));
+        sc += x.prep.T.Edish[j];
+      }
+      const tot = rq.reduce((a, b) => a + b, 0);
+      if (tot > N0(set)) continue;
+      if (!bestC || sc > bestC.sc * (1 + 1e-9) || (Math.abs(sc - bestC.sc) <= bestC.sc * 1e-9 && tot < bestC.tot)) bestC = { cb, rq, sc, tot };
+    }
+    if (idxG.length && !bestC) warn.push(`備蓄の総数${N0(set)}個では、月曜朝に大型料理を作るための食材が足りないため、このモードを外して計算しました。備蓄の総数を増やしてください`);
+    if (bestC) {
+      Rq = bestC.rq; mondayInfo = [];
+      for (const [i, j] of bestC.cb) {
+        const x = gsList[i], r = x.Rg[j];
+        x.setG = Object.assign({}, x.setG, { mondayRecipe: r.jp });
+        x.prep = stockEvalPrep(x.search.best, C, x.setG, x.Rg);
+        mondayInfo.push({ gname: x.gname, label: r.label, count: r.count });
+      }
+      warn.push(`月曜朝の大型料理のために、備蓄のうち最低${bestC.tot}個は、その料理の食材に固定されます`);
+    }
+  }
+  const evalAll = S => { const v = gsList.map(x => stockEval(x.prep, S)); return { v, min: Math.min(...v), sum: v.reduce((a, b) => a + b, 0) }; };
+  const better = (a, b) => a.min > b.min * (1 + 1e-9) || (a.min >= b.min * (1 - 1e-9) && a.sum > b.sum * (1 + 1e-9));
+  const cands = gsList.map(x => roundToSum(x.ownStock));
+  cands.push(roundToSum(Array.from({ length: KN }, (_, k) => gsList.reduce((a, x) => a + x.ownStock[k], 0) / ng)));
+  for (let i = 0; i < cands.length; i++) cands[i] = fitStock(cands[i], Rq, N0(set));
+  let S = null, best = null;
+  for (const c of cands) { const e = evalAll(c); if (!best || better(e, best)) { best = e; S = c.slice(); } yield { p: 0.72, msg: "備蓄の候補を比べています…" }; }
+  const rnd = makeRng(20261205);
+  const iters = Math.max(60, Math.round(500 * effort));
+  for (let it = 0; it < iters; it++) {
+    const have = []; for (let k = 0; k < KN; k++) if (S[k] > Rq[k]) have.push(k);
+    if (!have.length) break;
+    const a = have[Math.floor(rnd() * have.length)], b = Math.floor(rnd() * KN);
+    if (a === b) continue;
+    const amt = Math.min(S[a] - Rq[a], [1, 2, 4, 8][Math.floor(rnd() * 4)]);
+    const S2 = S.slice(); S2[a] -= amt; S2[b] += amt;
+    const e = evalAll(S2);
+    if (better(e, best)) { best = e; S = S2; }
+    if (it % 2 === 0) yield { p: 0.72 + 0.28 * it / iters, msg: `備蓄の組み合わせを探しています…（最悪ケース ${fmtE(best.min)}）` };
+  }
+  out.gs = gsList; out.S = S; out.monday = mondayInfo; out.warn = warn; out.done = true;
+}
+function renderStockResult(out, C, set, warnings) {
+  const host = document.getElementById("stockResult");
+  const S = out.S, sum = S.reduce((a, b) => a + b, 0);
+  let secs = "";
+  const rows = [], mondayFail = [];
+  for (const x of out.gs) {
+    const setM = Object.assign({}, x.setG, { stockManual: true, stockVec: S.slice(), stockN: 0, stockTotal: sum });
+    const ev = evaluatePlan(x.search.best, C, setM, x.Rg);
+    const sr = { best: x.search.best, bestEv: ev, baseline: x.search.baseline, baselineSched: x.search.baselineSched };
+    const r = renderOptResult(sr, C, setM, x.Rg, [], true);
+    if (x.setG.mondayRecipe && !(r.first && r.first.count >= PRIO_MIN_COUNT)) mondayFail.push(x.gname);   // 月曜朝の大型料理が、献立に入っていない
+    rows.push({ gname: x.gname, total: r.total, own: x.own });
+    secs += `<div class="pks-result-section-title" style="font-size:14px;color:var(--pks-star-soft);margin-top:18px;">━━ ${esc(x.gname)}になった週の提案 ━━</div>` + r.html;
+  }
+  const worst = rows.reduce((a, r) => r.total < a.total ? r : a, rows[0]);
+  const stockList = S.map((v, k) => [v, k]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).map(x => `${esc(ING_NAMES[x[1]])} ${x[0]}個`).join("、");
+  const stockObj = {}; S.forEach((v, k) => { if (v > 0) stockObj[ING_NAMES[k]] = v; });
+  const xfer = encodeURIComponent(JSON.stringify(stockObj));   // 転送ボタンに持たせる（保存した結果を復元しても使える）
+  const td = "padding:4px 6px;text-align:right;color:var(--pks-text);border-bottom:1px solid rgba(169,142,232,0.12);white-space:nowrap;";
+  const th = "padding:4px 6px;text-align:right;color:var(--pks-text-dim);border-bottom:1px solid var(--pks-border);white-space:nowrap;";
+  const alerts = warnings.slice();
+  if (mondayFail.length) alerts.unshift(`月曜朝に大型料理（食材数${PRIO_MIN_COUNT}個以上）を作る献立にできなかったジャンル：${mondayFail.join("、")}。月曜朝のなべ容量が足りない可能性があります`);
+  if (out.monday && out.monday.length) {
+    const cap0 = Math.min(...out.gs.map(x => Math.round(x.prep.T.cap[0])));
+    alerts.push(`月曜朝に大型料理を作るには、日曜のうちに鍋容量を上げておく必要があります（日曜に料理パワーアップSなどで鍋拡張を発動し、月曜に持ち越す）。①条件の「鍋拡張：日曜に追加した食材数」に、持ち越す数を入れてください（今の設定での月曜朝のなべ容量は約${cap0}個です）。大成功率アップを持ち越す場合も、同じ欄の「料理チャンス」に入れてください`);
+  }
+  const alertHtml = alerts.length ? `<div class="pks-shortage" style="margin-top:0;margin-bottom:10px;"><div class="pks-shortage-label">⚠ 確認してください</div><div class="pks-shortage-item">${alerts.map(w => "・" + esc(w)).join("<br>")}</div></div>` : "";
+  let html = `<div class="pks-panel"><div class="pks-mode-badge stock">📦 備蓄計算の結果（${out.gs.length}ジャンル対応・最悪ケース重視）</div>${alertHtml}
+    <div class="pks-surplus"><div class="pks-surplus-label">選んだどのジャンルになっても確保できる週間エナジー（最悪ケース・目安）</div>
+      <div class="pks-surplus-val">${fmtE(worst.total)}</div>
+      <div class="pks-surplus-desc">一番低くなるのは「${esc(worst.gname)}」の週です</div></div>
+    <div class="pks-result-section-title">用意する備蓄（${sum}個）</div>
+    <div class="pks-extra-item">${stockList || "備蓄は使いません"}</div>
+    <button class="pks-btn-transfer" type="button" data-stock="${xfer}" onclick="transferStockToCond(this)">➡ この備蓄を①条件の備蓄欄に転送する</button>
+    <div id="stockXferMsg" class="pks-save-msg"></div>
+    <button class="pks-btn-secondary" type="button" onclick="showTab('tab_cond')" style="margin-top:0">①条件を開いて確認する →</button>
+    <p class="pks-note" style="margin:6px 0 0;">転送すると、①条件の「週末備蓄の入力方法」が「手動」になり、この備蓄が月曜の朝の手持ちとして最適化計算に使われます。</p>
+    ${out.monday && out.monday.length ? `<div class="pks-result-section-title">月曜朝に作る大型料理</div><div class="pks-extra-item">${out.monday.map(m => `${esc(m.gname)}：${esc(m.label)}（食材${m.count}個）`).join("<br>")}</div>` : ""}
+    <div class="pks-result-section-title">ジャンル別の週間エナジー</div>
+    <div style="overflow-x:auto;"><table style="border-collapse:collapse;font-size:11px;min-width:100%;"><thead><tr><th style="${th}text-align:left;">ジャンル</th><th style="${th}">この備蓄の場合</th><th style="${th}">そのジャンル専用の備蓄なら</th><th style="${th}">差</th></tr></thead><tbody>
+    ${rows.map(r => `<tr><td style="${td}text-align:left;">${esc(r.gname)}</td><td style="${td}font-weight:700;">${fmtE(r.total)}</td><td style="${td}color:var(--pks-text-dim);">${fmtE(r.own)}</td><td style="${td}color:${r.total >= r.own ? "var(--pks-green)" : "var(--pks-text-dim)"};">${r.total - r.own >= 0 ? "+" : ""}${fmtE(r.total - r.own)}</td></tr>`).join("")}
+    </tbody></table></div>
+    <p class="pks-note" style="margin:8px 0 0;">料理のジャンルは次の週に決まる前提で、備蓄を選んだジャンル（${out.gs.map(x => esc(x.gname)).join("・")}）で共通にしたときの目安です。「そのジャンル専用の備蓄なら」は、ジャンルが先に分かっている場合の参考値で、差が小さいほど、共通の備蓄でも損が少ないことを表します。</p>
+    <p class="pks-note" style="margin:6px 0 0;">各ジャンルの編成は、そのジャンル専用の備蓄で探した編成を使い、共通の備蓄で評価し直しています（編成の再探索はしていません）。備蓄の組み合わせの探索は、軽量な評価で行い、下の各ジャンルの結果は、厳しい評価で計算し直した値です（そのため、わずかにずれます）。</p></div>`;
+  html += secs;
+  host.innerHTML = html;
+  saveResult(html, STOCK_RESULT_KEY);
+  host.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+// 備蓄の計算でシミュレーションするジャンルの選択（この端末に保存する）
+const STOCK_GENRE_KEY = "pks_opt_stockgenres_v1";
+function selectedStockGenres() {
+  const on = new Set([...document.querySelectorAll("#stockGenres input:checked")].map(x => x.value));
+  return STOCK_GENRES.filter(([g]) => on.has(g));
+}
+const STOCK_MONDAY_KEY = "pks_opt_stockmonday_v1";
+function onStockMondayChange() {
+  try { localStorage.setItem(STOCK_MONDAY_KEY, document.getElementById("stockMonday")?.checked ? "1" : "0"); } catch (e) { /* 保存できなくても動作は続ける */ }
+}
+function onStockGenreChange() {
+  try { localStorage.setItem(STOCK_GENRE_KEY, JSON.stringify(selectedStockGenres().map(x => x[0]))); } catch (e) { /* 保存できなくても動作は続ける */ }
+}
+function initStockGenres() {
+  let on = STOCK_GENRES.map(x => x[0]);
+  try { const o = JSON.parse(localStorage.getItem(STOCK_GENRE_KEY) || "null"); if (Array.isArray(o)) on = o; } catch (e) { /* 何もしない */ }
+  try { const mc = document.getElementById("stockMonday"); if (mc) mc.checked = localStorage.getItem(STOCK_MONDAY_KEY) === "1"; } catch (e) { /* 何もしない */ }
+  const box = document.getElementById("stockGenres");
+  if (!box) return;
+  box.innerHTML = STOCK_GENRES.map(([g, name]) => `<label class="pks-fav" style="margin:0;"><input type="checkbox" value="${esc(g)}" ${on.includes(g) ? "checked" : ""} onchange="onStockGenreChange()"> ${esc(name)}</label>`).join("");
+}
+
+function setStockMsg(t, ok) {
+  const el = document.getElementById("stockMsg");
+  if (!el) return;
+  el.textContent = t; el.style.color = ok ? "var(--pks-green)" : "var(--pks-red)";
+}
+function setRunBusy(on) {   // 最適化・備蓄どちらかの計算中は、両方のボタンを止める
+  ["btnRun", "btnRunStock"].forEach(id => { const b = document.getElementById(id); if (b) b.disabled = !!on; });
+}
+function runStockOptimizer() {
+  if (optRunning) return;
+  setStockMsg("", true);
+  if (!ENERGY) { setStockMsg("energy_data.json を読み込めていません。ページを再読み込みしてください", false); return; }
+  const set = getSettings();
+  if (set.stockManual) {   // 手動入力のままでも計算できる。総数は「総数」欄、空なら手動入力の合計を使う
+    const n0 = Math.max(0, Math.floor(Number(document.getElementById("enStock")?.value) || 0));
+    const n = n0 > 0 ? n0 : stockManualSum();
+    set.stockManual = false; set.stockVec = null; set.stockN = n; set.stockTotal = n;
+  }
+  if (set.stockTotal <= 0) { setStockMsg("①条件の「週末備蓄で用意できる食材の総数」を入れてください（0個では、備蓄を決められません）", false); return; }
+  if (set.stockTotal > STOCK_MAX) { setStockMsg(`週末備蓄の合計が${STOCK_MAX}個を超えています（${set.stockTotal}個）。①条件で減らしてください`, false); return; }
+  if (set.ex.mode !== "normal") {
+    if (new Set([set.ex.main, set.ex.sub1, set.ex.sub2]).size < 3) { setStockMsg("EXモードのメイン・サブのきのみは、3つとも違うタイプにしてください", false); return; }
+  }
+  const genres = selectedStockGenres();
+  if (genres.length < 2) { setStockMsg("シミュレーションする料理のジャンルを、2つ以上選んでください（1つだけなら、「最適化計算」で、今週のジャンルを選んでください）", false); return; }
+  const saved = getSelectedSaved();
+  if (!saved.length) { setStockMsg("候補にするポケモンを選んでください", false); return; }
+  const C = saved.map(s => prepCandidate(s, set)).filter(Boolean);
+  if (!C.length) { setStockMsg("候補のポケモンがデータにありません", false); return; }
+  const warnings = [];
+  if (C.length < set.teamSize) warnings.push(`候補が${C.length}体のため、${C.length}体で編成します`);
+  { const eff = maxValidTeamSize(C, set.teamSize);
+    if (eff < Math.min(set.teamSize, C.length)) warnings.push(`伝説・幻ポケモンは同時に編成できないため、${eff}体で編成します`);
+    set.teamSize = eff; }
+  const unsupported = C.filter(c => !c.kind && c.skillType).map(c => `${c.label}（${c.skillType}）`);
+  if (unsupported.length) warnings.push("スキル効果を反映していない候補（実際より弱く評価されます）：" + unsupported.join("、"));
+  if (set.stockMode === "recipe") warnings.push("「備蓄食材の使い方」が「作る料理のレシピ食材だけ」のときも、備蓄の探索では、すべての食材を備蓄に入れられるものとして評価しています");
+  const effort = { fast: 0.4, normal: 1, deep: 3 }[document.getElementById("enEffort")?.value] || 1;
+  const out = {};
+  const useMonday = !!document.getElementById("stockMonday")?.checked;
+  const gen = stockGen(C, set, effort, out, genres, useMonday);
+  optRunning = true;
+  const bar = document.getElementById("stockBar"), wrap = document.getElementById("stockProgress");
+  setRunBusy(true); wrap.classList.remove("pks-hidden"); bar.style.width = "0%";
+  document.getElementById("stockResult").innerHTML = "";
+  track("stock_run", { genres: genres.length, monday: useMonday ? 1 : 0 });
+  let lastMsg = "";
+  const tick = () => {
+    const t0 = performance.now();
+    let fin = false;
+    try {
+      while (performance.now() - t0 < 30) {
+        const r = gen.next();
+        if (r.done) { fin = true; break; }
+        bar.style.width = Math.round(r.value.p * 100) + "%";
+        if (r.value.msg !== lastMsg) { lastMsg = r.value.msg; setStockMsg(r.value.msg, true); }
+      }
+    } catch (e) {
+      console.warn(e);
+      optRunning = false; setRunBusy(false); wrap.classList.add("pks-hidden");
+      setStockMsg("備蓄の計算の途中でエラーが出ました", false);
+      return;
+    }
+    if (!fin) { setTimeout(tick, 0); return; }
+    setStockMsg("", true);
+    optRunning = false; setRunBusy(false); wrap.classList.add("pks-hidden");
+    try { renderStockResult(out, C, set, warnings.concat(out.warn || [])); }
+    catch (e) { console.warn(e); setStockMsg("結果の表示でエラーが出ました", false); }
+  };
+  setTimeout(tick, 20);
+}
+
 /* ===== 実行 ===== */
 let optRunning = false;
 function setOptMsg(t, ok) {
@@ -2946,8 +3724,13 @@ function runOptimizer() {
   const warnings = [];
   if (!saved.length) { setOptMsg("候補にするポケモンを選んでください", false); return; }
   const C = saved.map(s => prepCandidate(s, set)).filter(Boolean);
-  if (!C.length) { setOptMsg("候補のポケモンがデータにありません", false); return; }
+  if (!C.length) { setOptMsg("候補のポケモンがデータにありません（またはデータ未確定です）", false); return; }
+  { const skipped = saved.filter(sv => { const pk = pokemonDB.find(p => p.name === sv.p); return pk && !(pk.helpTime > 0); }).map(sv => sv.label);
+    if (skipped.length) warnings.push("データが未確定（お手伝い時間が未登録）のため、計算から外しました：" + skipped.join("、")); }
   if (C.length < set.teamSize) warnings.push(`候補が${C.length}体のため、${C.length}体で編成します（${set.teamSize}体以上を登録すると提案の幅が広がります）`);
+  { const eff = maxValidTeamSize(C, set.teamSize);
+    if (eff < Math.min(set.teamSize, C.length)) warnings.push(`伝説・幻ポケモンは同時に編成できないため（ラティアスとラティオスの2体だけは可）、${eff}体で編成します。伝説・幻でないポケモンを増やすと、5体で提案できます`);
+    set.teamSize = eff; }
   const missing = C.filter(c => c.dataMissing).map(c => c.label);
   if (missing.length) warnings.push("食材確率またはスキル確率のデータが未登録のため、0として計算しています：" + missing.join("、"));
   const unsupported = C.filter(c => !c.kind && c.skillType).map(c => `${c.label}（${c.skillType}）`);
@@ -2963,9 +3746,11 @@ function runOptimizer() {
   const search = { done: false };
   const gen = (set.scope === "both" ? bothGen : fullGen)(C, set, R, effort, search);
   optRunning = true;
-  const btn = document.getElementById("btnRun"), bar = document.getElementById("optBar"), wrap = document.getElementById("optProgress");
+  const btn = { set disabled(v) { setRunBusy(v); } }, bar = document.getElementById("optBar"), wrap = document.getElementById("optProgress");
   btn.disabled = true; wrap.classList.remove("pks-hidden"); bar.style.width = "0%";
   document.getElementById("optResult").innerHTML = "";
+  lastOptPlan = null; lastOptHtml = ""; renderSaveBox();
+  track("opt_run", { scope: set.scope, genre: set.genre || "all", candidates: C.length });
   let lastMsg = "";
   const tick = () => {
     const t0 = performance.now();
@@ -2994,8 +3779,150 @@ function runOptimizer() {
   setTimeout(tick, 20);
 }
 
+/* ===== 備蓄の手動入力欄：反映・転送・書き出し・読み込み ===== */
+function applyStockVec(vec) {   // 手動入力にして、食材ごとの個数を欄に入れる
+  const sel = document.getElementById("enStockInput");
+  if (sel) sel.value = "manual";
+  onStockInputChange();
+  for (let k = 0; k < KN; k++) {
+    const el = document.getElementById("stk_" + k);
+    if (el) el.value = Math.max(0, Math.floor(Number(vec[k]) || 0));
+  }
+  updateStockTotal();
+  saveCond();
+}
+function transferStockToCond(btn) {   // 備蓄計算の結果 → ①条件の備蓄欄
+  let obj;
+  try { obj = JSON.parse(decodeURIComponent(btn.dataset.stock || "")); } catch (e) { obj = null; }
+  if (!obj || typeof obj !== "object") { showMsg("stockXferMsg", "転送するデータを読み取れませんでした。もう一度「備蓄を決める」を押してください", false, 8000); return; }
+  const vec = new Array(KN).fill(0);
+  let unknown = 0;
+  for (const [n, v] of Object.entries(obj)) {
+    const idx = ING_BY_LANG[PKS.normName(n)];
+    if (idx === undefined) { unknown++; continue; }
+    vec[idx] += Math.max(0, Math.floor(Number(v) || 0));
+  }
+  const sum = vec.reduce((a, b) => a + b, 0);
+  if (sum > STOCK_MAX) { showMsg("stockXferMsg", `合計が${STOCK_MAX}個を超えているため、転送できません（${sum}個）`, false, 8000); return; }
+  applyStockVec(vec);
+  track("stock_transfer");
+  showMsg("stockXferMsg", `備蓄${sum}個を、①条件の備蓄欄（手動入力）に転送しました` + (unknown ? `（データにない食材${unknown}種はスキップ）` : ""), true, 12000);
+}
+
+function ensureStockBackupUI() {
+  if (document.getElementById("stockBkBox")) return;
+  const anchor = document.getElementById("stockManualBox") || document.getElementById("enStockInput")?.closest(".field");
+  if (!anchor) return;
+  const box = document.createElement("div");
+  box.id = "stockBkBox";
+  box.className = "field";
+  box.style.marginTop = "10px";
+  box.innerHTML = `
+    <label>週末備蓄のバックアップ（手動入力の内容）</label>
+    <div class="pks-row2">
+      <button class="pks-btn-secondary" type="button" onclick="stockExportDownload()" style="margin-top:0">ファイルに書き出す</button>
+      <button class="pks-btn-secondary" type="button" onclick="stockExportCopy()" style="margin-top:0">JSONをコピーする</button>
+    </div>
+    <textarea id="stockExportText" class="pks-hidden" rows="5" readonly style="width:100%;margin-top:6px;"></textarea>
+    <label style="margin-top:10px;">読み込み（入力方法が「手動」になり、現在の個数は上書きされます）</label>
+    <input type="file" accept=".json,application/json" onchange="stockImportFile(this)">
+    <textarea id="stockImportText" rows="3" placeholder="JSONを貼り付け" style="width:100%;margin-top:6px;"></textarea>
+    <button class="pks-btn-secondary" type="button" onclick="stockImportTextarea()">貼り付けたJSONを読み込む</button>
+    <div class="pks-save-msg" id="stockBkMsg"></div>`;
+  anchor.insertAdjacentElement("afterend", box);
+}
+function buildStockJSON() {
+  const stock = {}; let total = 0;
+  ING_NAMES.forEach((n, k) => {
+    const v = Math.max(0, Math.floor(Number(document.getElementById("stk_" + k)?.value) || 0));
+    if (v > 0) { stock[n] = v; total += v; }
+  });
+  return { total, json: JSON.stringify({ app: "pokesleep-energy-optimizer", type: "stock", version: 1, exportedAt: new Date().toISOString(), total, stock }, null, 2) };
+}
+function stockExportDownload() {
+  const b = buildStockJSON();
+  if (b.total <= 0) { showMsg("stockBkMsg", "書き出す備蓄がありません（手動入力の個数がすべて0です）", false); return; }
+  try {
+    const blob = new Blob([b.json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const ymd = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    a.href = url;
+    a.download = `pokesleep_stock_${ymd}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showMsg("stockBkMsg", "ファイルを書き出しました。保存されない場合は「JSONをコピーする」をお試しください", true, 7000);
+  } catch (e) {
+    console.warn(e);
+    showMsg("stockBkMsg", "ファイルの書き出しに失敗しました。「JSONをコピーする」をお試しください", false, 7000);
+  }
+}
+async function stockExportCopy() {
+  const b = buildStockJSON();
+  if (b.total <= 0) { showMsg("stockBkMsg", "コピーする備蓄がありません（手動入力の個数がすべて0です）", false); return; }
+  const ta = document.getElementById("stockExportText");
+  try {
+    await navigator.clipboard.writeText(b.json);
+    showMsg("stockBkMsg", "JSONをコピーしました。メモ帳などに貼り付けて保管してください", true, 7000);
+  } catch (e) {
+    if (ta) { ta.value = b.json; ta.classList.remove("pks-hidden"); ta.focus(); ta.select(); }
+    showMsg("stockBkMsg", "自動コピーできませんでした。下のテキストを全選択してコピーしてください", false, 9000);
+  }
+}
+function stockImportText(text) {
+  let o;
+  try { o = JSON.parse(text); }
+  catch (e) { showMsg("stockBkMsg", "JSONとして読み込めませんでした。内容をご確認ください", false, 7000); return false; }
+  const src = (o && typeof o === "object" && !Array.isArray(o) && o.stock && typeof o.stock === "object" && !Array.isArray(o.stock)) ? o.stock : null;
+  if (!src) { showMsg("stockBkMsg", "対応していない形式のデータです", false, 7000); return false; }
+  const vec = new Array(KN).fill(0);
+  let unknown = 0;
+  for (const [k0, v] of Object.entries(src)) {
+    const idx = ING_BY_LANG[PKS.normName(k0)];
+    if (idx === undefined) { unknown++; continue; }
+    vec[idx] += Math.max(0, Math.floor(Number(v) || 0));
+  }
+  const sum = vec.reduce((a, b) => a + b, 0);
+  if (sum > STOCK_MAX) { showMsg("stockBkMsg", `合計が${STOCK_MAX}個を超えているため、読み込めません（${sum}個）`, false, 8000); return false; }
+  applyStockVec(vec);
+  showMsg("stockBkMsg", `備蓄${sum}個を読み込みました` + (unknown ? `／データにない食材${unknown}種はスキップ` : ""), true, 9000);
+  return true;
+}
+function stockImportFile(input) {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  if (f.size > 1024 * 1024) { showMsg("stockBkMsg", "ファイルが大きすぎます（1MBまで）", false); input.value = ""; return; }
+  const reader = new FileReader();
+  reader.onload = () => { stockImportText(String(reader.result)); input.value = ""; };
+  reader.onerror = () => { showMsg("stockBkMsg", "ファイルを読み込めませんでした", false); input.value = ""; };
+  reader.readAsText(f);
+}
+function stockImportTextarea() {
+  const ta = document.getElementById("stockImportText");
+  const text = (ta?.value || "").trim();
+  if (!text) { showMsg("stockBkMsg", "JSONを貼り付けてください", false); return; }
+  if (stockImportText(text) && ta) ta.value = "";
+}
+
+/* ===== 「最適化計算」と「備蓄計算」の切り替え ===== */
+const MODE_KEY = "pks_opt_mode_v1";
+function showMode(m) {
+  ["opt", "stock"].forEach(k => {
+    document.getElementById("mode_" + k)?.classList.toggle("pks-hidden", k !== m);
+    document.querySelector('.pks-modebtn[data-mode="' + k + '"]')?.classList.toggle("active", k === m);
+  });
+  try { localStorage.setItem(MODE_KEY, m); } catch (e) { /* 保存できなくても動作は続ける */ }
+}
+function initModes() {
+  let m = "opt";
+  try { const t = localStorage.getItem(MODE_KEY); if (t === "opt" || t === "stock") m = t; } catch (e) { /* 何もしない */ }
+  showMode(m);
+}
+
 /* ===== 起動 ===== */
-const POKEMON_JSON_URL = "https://simulator.tofumentalpapa.com/pokemon_data.json";
+const POKEMON_JSON_URL = "pokemon_data.json";   // 同上
 /* ===== ポケモンデータの読み込み（失敗しても前回のデータで動くようにする）===== */
 const POKEMON_CACHE_KEY = "pks_pokemon_db_cache_v1";
 function showDataError(msg) {
@@ -3057,6 +3984,9 @@ async function loadDB() {
   if (nb) { nb.innerHTML = `<div class="pks-pokemon-card">${pokemonFormHTML("newcard", null)}</div>`; onPokemonChange("newcard"); }
   renderSavedManager();      // 候補の一覧も更新される
   renderEnergySettings();
+  loadWeeks();
+  migrateLegacyActuals();
+  renderWeekTab();
   restoreResult();
 }
 
@@ -3070,5 +4000,7 @@ function showVersionBadge() {
   console.log("エナジー最適化 " + OPT_VERSION);
 }
 showVersionBadge();
+initStockGenres();
 initTabs();
+initModes();
 loadDB();
