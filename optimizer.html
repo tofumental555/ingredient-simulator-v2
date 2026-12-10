@@ -413,9 +413,31 @@
     .pks-rlv-row input { width:64px; flex-shrink:0; padding:5px 8px; text-align:right; }
     /* ===== v5 タブ ===== */
     .pks-tabs { display:flex; gap:6px; position:sticky; top:0; z-index:20; padding:8px 0 10px; margin-bottom:12px; background:linear-gradient(180deg, rgba(22,16,41,0.96) 70%, rgba(22,16,41,0)); }
-    .pks-tabbtn { flex:1; font-family:'Zen Maru Gothic',sans-serif; font-size:12px; font-weight:800; padding:9px 2px; border-radius:11px; cursor:pointer;
+    .pks-tabbtn { flex:1; font-family:'Zen Maru Gothic',sans-serif; font-size:11px; font-weight:800; padding:9px 1px; border-radius:11px; cursor:pointer;
       color:var(--pks-text-dim); background:rgba(169,142,232,0.08); border:1.5px solid var(--pks-border); touch-action:manipulation; }
     .pks-tabbtn.active { color:var(--pks-text); background:linear-gradient(135deg, var(--pks-night-panel), var(--pks-night-panel-2)); border-color:var(--pks-purple); }
+
+    /* ===== v7.20 最適化計算／備蓄計算のモード分け ===== */
+    .pks-modebar { display:flex; gap:8px; margin-bottom:12px; }
+    .pks-modebtn { flex:1; font-family:'Zen Maru Gothic',sans-serif; font-size:14px; font-weight:900; line-height:1.3; padding:10px 4px; border-radius:12px; cursor:pointer;
+      color:var(--pks-text-dim); background:rgba(169,142,232,0.08); border:2px solid var(--pks-border); touch-action:manipulation; }
+    .pks-modebtn small { display:block; font-size:10px; font-weight:700; opacity:0.85; margin-top:2px; }
+    .pks-modebtn[data-mode="opt"].active { color:#2a1f4d; background:linear-gradient(135deg, var(--pks-star), #ffb84d); border-color:var(--pks-star); }
+    .pks-modebtn[data-mode="stock"].active { color:#10281d; background:linear-gradient(135deg, #7fd9a8, #4fbf8a); border-color:var(--pks-green); }
+    .pks-mode-opt, #optResult > .pks-panel { border-color:rgba(255,209,102,0.5); box-shadow:inset 5px 0 0 var(--pks-star), 0 12px 32px rgba(0,0,0,0.35); }
+    .pks-mode-stock, #stockResult > .pks-panel:first-of-type { border-color:var(--pks-border-green); box-shadow:inset 5px 0 0 var(--pks-green), 0 12px 32px rgba(0,0,0,0.35); }
+    .pks-mode-badge { display:inline-block; font-family:'Zen Maru Gothic',sans-serif; font-size:12.5px; font-weight:900; padding:4px 12px; border-radius:999px; margin-bottom:12px; }
+    .pks-mode-badge.opt { color:var(--pks-star-soft); background:rgba(255,209,102,0.16); border:1.5px solid rgba(255,209,102,0.6); }
+    .pks-mode-badge.stock { color:var(--pks-green); background:rgba(127,217,168,0.14); border:1.5px solid var(--pks-border-green); }
+    .pks-btn-stock { width:100%; font-family:'Zen Maru Gothic',sans-serif; font-size:14px; font-weight:900; letter-spacing:0.04em; color:#10281d;
+      background:linear-gradient(135deg, #7fd9a8 0%, #4fbf8a 100%); border:none; border-radius:12px; padding:13px; cursor:pointer; margin-top:6px; display:block; }
+    .pks-btn-stock:disabled { opacity:0.4; cursor:not-allowed; }
+    .pks-btn-transfer { width:100%; font-family:'Zen Maru Gothic',sans-serif; font-size:13px; font-weight:900; color:#10281d;
+      background:linear-gradient(135deg, #7fd9a8 0%, #4fbf8a 100%); border:none; border-radius:12px; padding:12px; cursor:pointer; margin-top:10px; display:block; touch-action:manipulation; }
+    #stockBar { background:linear-gradient(90deg, #4fbf8a, #7fd9a8); }
+    /* ===== v7.21 週の記録 ===== */
+    .pks-details { margin-top:12px; }
+    .pks-details > summary { cursor:pointer; font-size:12px; font-weight:800; color:var(--pks-star-soft); padding:8px 0; }
 </style>
 </head>
 <body>
@@ -433,6 +455,7 @@
     <button class="pks-tabbtn" type="button" data-tab="tab_cond" onclick="showTab('tab_cond')">① 条件</button>
     <button class="pks-tabbtn" type="button" data-tab="tab_poke" onclick="showTab('tab_poke')">② ポケモン</button>
     <button class="pks-tabbtn" type="button" data-tab="tab_run" onclick="showTab('tab_run')">③ 最適化</button>
+    <button class="pks-tabbtn" type="button" data-tab="tab_record" onclick="showTab('tab_record')">④ 実績</button>
     <button class="pks-tabbtn" type="button" data-tab="tab_info" onclick="showTab('tab_info')">説明</button>
   </div>
 
@@ -448,6 +471,16 @@
     <div><div style="font-size:13px;font-weight:700;color:var(--pks-text);">睡眠中も毎分タップする</div>
       <div style="font-size:11px;color:var(--pks-text-dim);margin-top:2px;">OFFだと、睡眠中に所持数が満タンになると食材を取れず、スキル発動も1晩に1〜2回まで</div></div>
     <div class="pks-toggle-wrap" onclick="toggleSleepTap()" id="sleepTapToggleWrap"><div class="pks-toggle"></div></div>
+  </div>
+  <div style="display:flex;align-items:center;justify-content:space-between;margin-top:14px;">
+    <div><div style="font-size:13px;font-weight:700;color:var(--pks-text);">睡眠による元気回復をなしにする</div>
+      <div style="font-size:11px;color:var(--pks-text-dim);margin-top:2px;">ゴプラの経験値移しなどで、睡眠による回復が0になる運用向け。ONだと、起床時の回復は、睡眠チームのポケモンもボックスと同じ+5（上限100）だけになります</div></div>
+    <div class="pks-toggle-wrap" onclick="toggleNoSleepHeal()" id="noSleepHealToggleWrap"><div class="pks-toggle"></div></div>
+  </div>
+  <div style="display:flex;align-items:center;justify-content:space-between;margin-top:14px;">
+    <div><div style="font-size:13px;font-weight:700;color:var(--pks-text);">鍋拡張の交代ルールを使う</div>
+      <div style="font-size:11px;color:var(--pks-text-dim);margin-top:2px;">起きている時間帯で、ごはんに必要な鍋拡張がたまったら、スキルとくいの鍋拡張ポケモンを別のポケモンと交代する前提で計算します（きのみ・食材とくいは交代しません。睡眠中は、毎分タップがONのときだけ交代します。エナジーが上がるときだけ採用）</div></div>
+    <div class="pks-toggle-wrap on" onclick="togglePotSwap()" id="potSwapToggleWrap"><div class="pks-toggle"></div></div>
   </div>
 </div>
 
@@ -550,7 +583,7 @@
       <option value="manual">手動（食材ごとに個数を入れる）</option></select></div>
   </div>
   <div id="stockManualBox" class="pks-hidden">
-    <p class="pks-note">食材ごとの個数を入れてください。合計の上限は800個です。手動の場合、ここで入れた食材が月曜の朝の手持ちになり、ツールは備蓄を追加しません。</p>
+    <p class="pks-note">食材ごとの個数を入れてください。合計の上限は800個です。手動の場合、ここで入れた食材が月曜の朝の手持ちになり、ツールは備蓄を追加しません。③の「備蓄計算」の結果から、ここへ転送することもできます。</p>
     <div id="stockManualList" class="pks-row2"></div>
     <div id="stockManualTotal" class="pks-total-line"></div>
   </div>
@@ -623,25 +656,82 @@
 </div>
 
 <div class="pks-tab pks-hidden" id="tab_run">
+
+<div class="pks-modebar">
+  <button class="pks-modebtn" type="button" data-mode="opt" onclick="showMode('opt')">⚡ 最適化計算<small>今週の編成・献立を決める</small></button>
+  <button class="pks-modebtn" type="button" data-mode="stock" onclick="showMode('stock')">📦 備蓄計算<small>来週に備える食材を決める</small></button>
+</div>
+
 <div class="pks-panel">
-  <div class="field" style="margin-bottom:0;">
+  <div class="pks-panel-title">🔧 共通設定（どちらの計算にも使います）</div>
+  <div class="field">
     <label for="enEffort">探索の細かさ</label>
     <div class="pks-sw"><select id="enEffort">
       <option value="fast">速い（目安）</option><option value="normal" selected>標準</option><option value="deep">じっくり（時間がかかります）</option></select></div>
   </div>
-  <div class="field" style="margin-top:10px;margin-bottom:0;">
+  <div class="field" style="margin-bottom:0;">
     <label for="enScope">探索の範囲</label>
     <div class="pks-sw"><select id="enScope">
       <option value="both" selected>両方試して、よいほうを採用（おすすめ・時間は約2倍）</option>
       <option value="core">主要な役から始める（好物のきのみ・食材・料理チャンス・げんきオール）→ そのあと全候補で入れ替え</option>
       <option value="all">全候補から探す</option></select></div>
   </div>
-  <button class="pks-btn-primary" id="btnRun" onclick="runOptimizer()">最適化する →</button>
-  <div id="optProgress" class="pks-progress pks-hidden"><div id="optBar"></div></div>
-  <div id="optMsg" class="pks-save-msg"></div>
 </div>
 
-<div id="optResult"></div>
+<!-- ===== モードA：最適化計算 ===== -->
+<div id="mode_opt">
+  <div class="pks-panel pks-mode-opt">
+    <div class="pks-mode-badge opt">⚡ 最適化計算</div>
+    <p class="pks-note" style="margin-bottom:8px;">今週の料理ジャンルが決まっているときに使います。①条件の設定（ジャンル・備蓄など）で、1週間の編成・献立・食材の使い方を提案します。</p>
+    <button class="pks-btn-primary" id="btnRun" onclick="runOptimizer()">⚡ 最適化する →</button>
+    <div id="optProgress" class="pks-progress pks-hidden"><div id="optBar"></div></div>
+    <div id="optMsg" class="pks-save-msg"></div>
+  </div>
+  <div id="optSaveBox"></div>
+  <div id="optResult"></div>
+</div>
+
+<!-- ===== モードB：備蓄計算 ===== -->
+<div id="mode_stock" class="pks-hidden">
+  <div class="pks-panel pks-mode-stock">
+    <div class="pks-mode-badge stock">📦 備蓄計算</div>
+    <p class="pks-note" style="margin-bottom:8px;">来週の料理ジャンルがまだ決まっていないときに使います。選んだジャンルのどれになっても、週間エナジーの一番低いケースが最大になる備蓄を探します。計算後に、結果を①条件の備蓄欄へ転送できます。</p>
+    <div class="field" style="margin-bottom:6px;"><label>シミュレーションする料理のジャンル（2つ以上）</label>
+      <div id="stockGenres" class="pks-favs" style="grid-template-columns:1fr;"></div>
+      <label class="pks-fav" style="margin:8px 0 0;"><input type="checkbox" id="stockMonday" onchange="onStockMondayChange()"> 月曜朝に大型料理（食材数95個以上）を作る</label>
+      <p class="pks-note" style="margin:2px 0 0;">ONにすると、選んだジャンルそれぞれで、月曜朝に食材数95個以上の料理を1食作れるように備蓄を決めます（月曜朝はその料理を作る前提です）。その料理の食材は、備蓄の中に含まれます。<b style="color:var(--pks-star);">月曜朝に大型料理を作るには、日曜のうちに鍋容量を上げておく必要があります。①条件の「鍋拡張：日曜に追加した食材数」に、持ち越す数を入れてください。</b></p></div>
+    <button class="pks-btn-stock" id="btnRunStock" onclick="runStockOptimizer()">📦 備蓄を決める →</button>
+    <p class="pks-note" style="margin:6px 0 0;">備蓄の総数は、①条件の「週末備蓄で用意できる食材の総数」を使います（手動入力のときは、その総数欄が空なら手動入力の合計）。計算には、選んだジャンルの数に応じた時間がかかります（3つで通常の約3倍）。</p>
+    <div id="stockProgress" class="pks-progress pks-hidden"><div id="stockBar"></div></div>
+    <div id="stockMsg" class="pks-save-msg"></div>
+  </div>
+  <div id="stockResult"></div>
+</div>
+
+</div>
+
+<div class="pks-tab pks-hidden" id="tab_record">
+<div class="pks-panel">
+  <div class="pks-panel-title">📒 週の記録（計画と実績）</div>
+  <p class="pks-note">③の最適化計算の結果を「週」として保存すると、その週の計画と、毎日の実績（累計エナジー・作った料理・大成功）を記録できます。実績は、シミュレーションとは別に保存されるので、記録を残したまま、次の週の編成を何度でも計算できます。データはこの端末のブラウザ内に保存されます（下の「書き出し」でバックアップしてください）。</p>
+  <div id="weekPanel"></div>
+</div>
+
+<div class="pks-panel">
+  <div class="pks-panel-title">🗂 週の記録のバックアップ</div>
+  <p class="pks-note">保存した週（計画・実績・計画の詳細）を、まとめて書き出し・読み込みできます。読み込みは「追加」で、同じ週はスキップされます。保存できる週は20週までです。</p>
+  <div class="pks-row2">
+    <button class="pks-btn-secondary" type="button" onclick="weeksExportDownload()" style="margin-top:0">ファイルに書き出す</button>
+    <button class="pks-btn-secondary" type="button" onclick="weeksExportCopy()" style="margin-top:0">JSONをコピーする</button>
+  </div>
+  <textarea id="weekExportText" class="pks-hidden" rows="5" readonly style="width:100%;margin-top:6px;"></textarea>
+  <div class="field" style="margin-top:10px;"><label for="weekImportFile">JSONファイルを選ぶ</label>
+    <input type="file" id="weekImportFile" accept=".json,application/json" onchange="weeksImportFile(this)" style="width:100%;font-size:12px;color:var(--pks-text-dim);"></div>
+  <div class="field"><label for="weekImportText">またはJSONを貼り付ける</label>
+    <textarea id="weekImportText" rows="3" placeholder='{"app":"pokesleep-energy-optimizer","type":"weeks", ...}'></textarea></div>
+  <button class="pks-btn-secondary" type="button" onclick="weeksImportTextarea()" style="margin-top:0">貼り付けた内容を読み込む</button>
+  <div id="weekBkMsg" class="pks-save-msg"></div>
+</div>
 </div>
 
 <div class="pks-tab pks-hidden" id="tab_info">
@@ -649,33 +739,48 @@
 <div class="pks-panel" style="font-size:12px;color:var(--pks-text-dim);line-height:1.85;">
   <div style="font-size:12.5px;font-weight:800;color:var(--pks-star-soft);margin-bottom:8px;">📋 このツールの考え方</div>
   ・ 1週間（月曜はじまり）を、朝〜昼・昼〜夜・睡眠中の3つの時間帯に分け、時間帯ごとに編成を入れ替えられるものとして、エナジーが最大になる編成を探します<br>
-  ・ げんきは、チームにいる間10分ごとに1減ります（ボックスでは減りません）。起床時に回復するのは、睡眠中にチームにいたポケモンだけです（睡眠スコア100）<br>
+  ・ げんきは、チームにいる間10分ごとに1減ります（ボックスでは減りません）。起床時に回復するのは、睡眠中にチームにいたポケモンだけです（睡眠スコア100）。「睡眠による元気回復をなしにする」をONにすると、この回復の代わりに、睡眠チームのポケモンもボックスと同じ+5だけ回復します（上限100）。ボックスにいるポケモンは、起床時に+5（上限100・性格のげんき回復量の倍率あり）回復します<br>
   ・ げんきの帯でお手伝い時間が変わります（150〜81：×0.45／80〜61：×0.52／60〜41：×0.58／40〜1：×0.66／0：×1.0）。げんきチャージ・げんきオール・げんきエールで回復し、上限は150です<br>
   ・ 性格の補正：おてスピ↑＝お手伝い時間×0.9／↓＝×1.075、食材確率↑×1.2／↓×0.8、スキル確率↑×1.2／↓×0.8、げんき回復量↑×1.2／↓×0.88（睡眠・スキルによる回復量にかかります）<br>
   ・ スキル確率には「天井」があります。一定回数のお手伝いでスキルが出ないと、次のお手伝いで必ず発動します（上限：スキルとくい・オールは 142000÷元のお手伝い時間（秒）回、それ以外は78回）。計算では、天井を考慮した実質の発動率を使います<br>
   ・ 料理チャンスSは大成功が出るまで積み上がります（合計の上限は月〜土が80%、日曜が100%）。大成功が出ると基本の率（月〜土10%、日曜30%）に戻ります。日曜は大成功が3倍です<br>
+  ・ 鍋拡張（料理パワーアップS・マジカルフレイム）の量は、スキルの発動回数の期待値（小数）×1回の増加量で計算します。たとえば、期待値が0.6回で1回31個アップなら、約19個増えると見なします。実際の発動は整数回（0回か1回など）なので、計画より容量が少なくなる週もあります。鍋拡張の交代の判定にも、同じ期待値を使います<br>
   ・ なべ容量を超える食材数のレシピは作れません。日曜は容量が2倍、いいキャンプチケットで1.5倍、料理パワーアップSで次の料理だけ増えます<br>
   ・ 料理は、起床後1・7・13時間に作る想定で、その時点までに集まった食材（と週末備蓄）だけで作れるように決めます。日曜の夜に集めた食材は使えません<br>
   ・ 余った食材は、なべの余り枠に追加食材として入れます（基礎エナジーのみで、食材の数ボーナスとレシピレベルはかかりません）<br>
   ・ きのみバースト系のスキルは計算に含めています。ミミッキュは大成功（3倍）が18%で起きる前提の期待値、ラティオスはチームのドラゴンタイプの種類数とラティアスの編成、クレセリアはチームのエスパータイプの種類数で、獲得できるきのみが増えます<br>
   ・ 食材ゲットS（標準タイプ）は、ランダムな食材を全食材に均等に配分する近似です。いやしのはどう（ラティアス）は、自分以外のランダムな2匹がげんき回復とおてつだい即完了（きのみ・食材の獲得）を受ける想定です（ラティオスがいると即完了の回数が増えます）<br>
   ・ プラス（プラスル・ストリンダー）は、ほかのプラス／マイナス持ちがチームにいると自分のLv1食材が追加で増えます。ビルドアップ（ヘラクロス）は、ランダムな食材と、料理の大成功率アップ（大成功まで積み上がる）を反映しています。おてつだいサポートSは、チームのランダムな1匹（自分を含む）のおてつだいを即完了する想定です（即完了分は、きのみと食材の獲得のみ数えます）<br>
+  ・ おてつだいカバーS（ウインディ（ヒスイのすがた））は、チームのランダムな1匹（自分を含む）のおてつだいを、スキルレベルに応じた回数だけ即完了します（きのみ・食材のみ数えます）。さらに、対象のスキル確率に応じて「メインスキル発動可能ボーナス」が付く抽選があり、付いた場合は対象のスキルがもう1回発動する期待値を加えています。効果量は第三者の実測値で、公式の数値ではありません<br>
   ・ おてつだいブースト（ライコウ・エンテイ・スイクン）は、チーム全員のおてつだいを、チームの同タイプの異なる種類数に応じた回数だけ即完了する想定です（最大所持数を超えて貯まる分も、そのまま数えます）<br>
   ・ たくわえる（フワライド）は、「はきだす」が25%の確率で選ばれ、9回たくわえたら次は必ず「はきだす」になる前提の、1回あたりの期待エナジーで計算します<br>
   ・ バリヤード・メタモンは、チームの他のポケモンからランダムに1体のスキルをコピーする期待値で計算します（効果はバリヤード・メタモン自身のスキルレベルで計算）。コピー元が下の「含まれないスキル」だった場合は、効果なしとして扱います<br>
   ・ <b style="color:var(--pks-star);">エナジー計算に含まれないスキル</b>があります。次のスキルを持つポケモンは、実際よりも弱く評価されます。今後、すべてのスキルを順次反映する予定です<br>
   <div id="unsupportedSkills" style="margin:6px 0 8px 12px;"></div>
   <div style="margin:0 0 8px 12px;color:var(--pks-star);font-weight:700;">※ ゆびをふる（ピクシー・トゲキッス）・オールマイティー（ミュウ。メインスキルを別のスキルに選んだ場合は、そのスキルで計算）・きのみゾーン（サイコブレイク・ミュウツー）は、仕様を調査中のため、現在エナジー計算に含まれていません。これらのポケモンは実際より弱く評価されます。</div>
+  ・ 伝説・幻ポケモン（エンテイ・ライコウ・スイクン・ダークライ・クレセリア・ミュウ・ミュウツー・ラティアス・ラティオス）は同時に編成できません。ただし、ラティアスとラティオスの2体だけは同時に編成できます<br>
+  ・ ナイトメア（ダークライ）は、エナジーを得る代わりに、チームのあくタイプ以外のげんきを12下げます。マジカルフレイム（ムウマージ）は、なべ容量アップと料理の大成功率アップの複合スキルです。バリヤード・メタモンは、ナイトメア・いやしのはどう・りゅうせいぐん・サイコブレイクをコピーできません<br>
+  ・ 鍋拡張の交代ルールは、スキルとくいの鍋拡張ポケモン（料理パワーアップS・マジカルフレイム）だけが対象です。きのみ・食材とくいのポケモンは、きのみ・食材を集める役として編成しているので、交代させません<br>
   ・ 結果は目安です。実際のゲームとは差が出る場合があります
 </div>
 
+<div class="pks-panel" style="font-size:12px;color:var(--pks-text-dim);line-height:1.85;">
+  <div style="font-size:12.5px;font-weight:800;color:var(--pks-star-soft);margin-bottom:8px;">📊 アクセス解析・広告について</div>
+  ・ このツールでは、利用状況の把握のため、Google LLC の「Google アナリティクス」を使うことがあります。閲覧したページや、「最適化を実行した」などの操作の回数、ブラウザや端末の種類などの情報が、Cookie などを通じて、Google に送信されます<br>
+  ・ 保存したポケモン・備蓄・実績などのデータは、この端末のブラウザ内にだけ保存され、運営者や Google には送信されません<br>
+  ・ ページ上部の広告は、Google AdSense によって配信されます。広告の配信のために、Cookie などが使われることがあります<br>
+  ・ ブラウザの設定で、Cookie の保存を拒否したり、「トラッキング拒否（Do Not Track）」を有効にしたりすると、アクセス解析のデータは送信されません（Do Not Track が有効なときは、このツールはアクセス解析を読み込みません）<br>
+  ・ Google がデータをどのように使うかは、<a href="https://policies.google.com/technologies/partner-sites?hl=ja" style="color:var(--pks-star);">Google のポリシー</a>をご確認ください
 </div>
 
-<p class="pks-footnote">豆腐メンタルパパのポケモンスリープ攻略ツール<br><span id="verStamp">ver. 2026-12-03 エナジー最適化ツール v7.3</span></p>
 </div>
 
+<p class="pks-footnote">豆腐メンタルパパのポケモンスリープ攻略ツール<br><span id="verStamp">ver. 2026-12-09 エナジー最適化ツール v8.0</span></p>
+</div>
+
+<script src="analytics.js?v=1"></script>
 <script src="calc.js?v=7.0"></script>
-<script src="optimizer.js?v=7.2"></script>
+<script src="optimizer.js?v=8.0"></script>
 
 </body>
 </html>
