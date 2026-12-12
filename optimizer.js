@@ -17,7 +17,7 @@ const SLOT_CONFIG = [
 
 
 const TEAM_SIZE = 5;               // 編成枠は5固定
-const OPT_VERSION = "v8.0 鍋拡張の交代はスキルとくいのみ・週の記録（実績の保存）・アクセス解析・ヒスイウインディ対応（2026-12-09）";   // アップロードの確認用。コードを更新するたびに書き換える
+const OPT_VERSION = "v8.1 ほっぺすりすり（トゲデマル）対応・鍋拡張の交代はスキルとくいのみ・週の記録（実績の保存）・アクセス解析・ヒスイウインディ対応（2026-12-09）";   // アップロードの確認用。コードを更新するたびに書き換える
 // 料理優先モード：食材数がこの数以上の料理を作れた食事に、ボーナス点を足して探索する（ボーナスは探索用の点で、表示するエナジーには入れない）
 const PRIO_MIN_COUNT = 95;
 const PRIO_BONUS = 1e6;
@@ -147,6 +147,9 @@ const DEFAULT_HELPCOVER = {   // おてつだいカバーS（ウインディ（�
   helps: [3, 3, 4, 4, 5, 6, 7],
   lots:  [1, 2, 2, 3, 4, 5, 6]
 };
+// ほっぺすりすり（トゲデマルのげんきエールS）：自分を含むチームのランダムな1匹のげんきを回復（Lv1〜6）＋その1匹に「メインスキル発動可能ボーナス」の抽選（スキルレベルの回数。対象のスキル確率で 1-(1-p)^回数）
+// データ上のスキル名は「げんきエールS」のままなので、ポケモン名で見分ける
+const CHEEK_RUB = { names: ["トゲデマル"], heal: [9, 12, 16, 20, 27, 35] };
 const DEFAULT_HEALPULSE = {   // いやしのはどう（ラティアス）：ランダムな2匹のげんき回復＋おてつだい即完了
   jp: "いやしのはどう", en: "Healing Pulse",
   heal: [6, 8, 10, 13, 17, 22],
@@ -305,6 +308,7 @@ function detectSkillKind(p) {
   }
   if (SE.cookAssist && t === SE.cookAssist[LANG]) return "assist";              // ヘラクロス
   if (SE.helpCover && t === SE.helpCover[LANG]) return "cover";                 // ウインディ（ヒスイのすがた）
+  if (G.cheer && t === G.cheer[LANG] && CHEEK_RUB.names.includes(p.name)) return "cheek";   // トゲデマル（ほっぺすりすり）
   if (SE.helpBoost && t.startsWith(SE.helpBoost.prefix)) return "boost";        // ライコウ・エンテイ・スイクン
   if (SE.stockpile && t === SE.stockpile[LANG]) return "stock";                 // フワライド
   if (SE.helpSupport && t === SE.helpSupport[LANG]) return "helpSup";           // ウインディ・エルレイドなど
@@ -354,6 +358,7 @@ function skillParams(pokemon, kind0, L, m) {
     case "assist": P.val = SE.cookAssist.ing[lv7 - 1]; P.great = SE.cookAssist.greatPercent[lv7 - 1] / 100; break;
     case "helpSup": P.val = SE.helpSupport.values[lv7 - 1]; break;
     case "cover": P.val = SE.helpCover.helps[lv7 - 1]; P.lot = SE.helpCover.lots[lv7 - 1]; break;
+    case "cheek": P.val = CHEEK_RUB.heal[lv6 - 1]; P.lot = lv6; break;   // 回復量・抽選回数ともLv6まで
     case "boost": {   // おてつだいブースト：スキル名の（タイプ）で、チームの同タイプの異なる種類数を数える
       const m2 = t.match(/[(（]([^)）]+)[)）]/);
       P.boostType = m2 ? m2[1] : "";
@@ -491,6 +496,19 @@ function applySkill(P, trig, i, T, C, st, set, X) {
       for (let r = 0; r < nT; r++) {
         const j = T[r], w = trig / nT, cj = C[j];
         X.extraH[j] += w * P.val;
+        if (X.inCover || !cj.kind || cj.kind === "copy") continue;   // 連鎖と、コピー役へのボーナス分は数えない
+        const pb = 1 - Math.pow(1 - Math.min(1, cj.skillRate), P.lot);
+        X.inCover = true;
+        applySkill(cj, w * pb, j, T, C, st, set, X);
+        X.inCover = false;
+      }
+      break;
+    }
+    case "cheek": {  // ほっぺすりすり：自分を含むランダムな1匹のげんき回復＋その1匹にスキル発動ボーナス（1-(1-p)^スキルレベル）。ボーナスで、対象のスキルを1回追加発動
+      const nT = T.length;
+      for (let r = 0; r < nT; r++) {
+        const j = T[r], w = trig / nT, cj = C[j];
+        X.add[j] += w * P.val;
         if (X.inCover || !cj.kind || cj.kind === "copy") continue;   // 連鎖と、コピー役へのボーナス分は数えない
         const pb = 1 - Math.pow(1 - Math.min(1, cj.skillRate), P.lot);
         X.inCover = true;
@@ -3077,6 +3095,7 @@ function roleTags(c) {
   if (c.kind === "assist") t.push("食材ゲット＋大成功率");
   if (c.kind === "helpSup") t.push("おてつだい即完了");
   if (c.kind === "cover") t.push("おてつだい即完了＋スキル発動ボーナス");
+  if (c.kind === "cheek") t.push("味方回復＋スキル発動ボーナス");
   if (c.kind === "boost") t.push("全員のおてつだい即完了");
   if (c.skillType === "たくわえる") t.push("たくわえる（期待値）");
   if (c.kind === "heal2") t.push("2匹回復＋おてつだい完了");
@@ -3096,6 +3115,7 @@ function roleTags(c) {
 
 // 曜日ごとの編成の中に、朝・昼・夜の献立を入れて表示する
 const MEAL_NAMES = ["朝", "昼", "夜"];
+const BLOCK_START = [0, 7.75, 15.5];   // 各時間帯の開始（起床後の時間）。交代のタイミングを、起床後の時刻で表示するのに使う
 function retireHtml(ev, C) {
   const byI = new Map();
   for (const e of ev) { if (!byI.has(e.i)) byI.set(e.i, []); byI.get(e.i).push(e); }
@@ -3103,7 +3123,7 @@ function retireHtml(ev, C) {
   for (const [i, list] of byI) {
     const need = list.filter(e => e.need > 0);
     if (!need.length) { lines.push(`${esc(C[i].label)}：${MEAL_NAMES[list[0].m % 3]}ごはんの鍋拡張が不要なので、この時間帯の最初から${esc(C[list[0].sub].label)}と交代`); continue; }
-    for (const e of need) lines.push(`${esc(C[i].label)}：${MEAL_NAMES[e.m % 3]}ごはんの鍋拡張が約${Math.max(1, Math.ceil(e.n - 1e-9))}回発動したら（この時間帯の開始から約${e.h.toFixed(1)}時間後）${esc(C[e.sub].label)}と交代`);
+    for (const e of need) lines.push(`${esc(C[i].label)}：${MEAL_NAMES[e.m % 3]}ごはんの鍋拡張が約${Math.max(1, Math.ceil(e.n - 1e-9))}回発動したら（起床後約${(BLOCK_START[e.bi] + e.h).toFixed(1)}時間）${esc(C[e.sub].label)}と交代`);
   }
   return `<div class="pks-sched-line" style="color:var(--pks-green);font-size:11px;">🔁 ${lines.join("<br>🔁 ")}</div>`;
 }
@@ -3255,6 +3275,7 @@ function renderOptResult(search, C, set, R, warnings, compact) {   // compact=tr
     "伝説・幻ポケモン（エンテイ・ライコウ・スイクン・ダークライ・クレセリア・ミュウ・ミュウツー・ラティアス・ラティオス）は、同時に編成できません。ただし、ラティアスとラティオスの2体だけは同時に編成できます",
     "ナイトメア（ダークライ）は、エナジー（エナジーチャージMの派生。フィールドボーナスあり）を得ると同時に、チームのあくタイプ以外のげんきを12下げます。マジカルフレイム（ムウマージ）は、なべ容量アップ（料理パワーアップSと同じ値）と、料理の大成功率アップ（Lv7で+5%、それ以外のレベルは料理チャンスSの半分として推定）の効果です。バリヤード・メタモンは、ナイトメア・いやしのはどう・りゅうせいぐん・サイコブレイクをコピーできません",
     "おてつだいカバーS（ウインディ（ヒスイのすがた））は、チームのランダムな1匹（自分を含む）のおてつだいを即完了し（きのみ・食材のみ数えます）、対象のスキル確率に応じて、対象のスキルがもう1回発動する期待値を加えています。効果量は第三者の実測値で、公式の数値ではありません",
+    "ほっぺすりすり（トゲデマル）は、自分を含むチームのランダムな1匹のげんきを回復し（Lv1〜6で9／12／16／20／27／35）、対象のスキル確率に応じて、対象のスキルがもう1回発動する期待値を加えています（抽選回数はスキルレベル分）。効果量は、攻略サイトの掲載値と、第三者の試算を使っています",
     "結果は目安です。実際のゲームとは差が出る場合があります",
     "計算バージョン：" + OPT_VERSION
   ];
