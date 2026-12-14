@@ -435,6 +435,17 @@
     .pks-btn-transfer { width:100%; font-family:'Zen Maru Gothic',sans-serif; font-size:13px; font-weight:900; color:#10281d;
       background:linear-gradient(135deg, #7fd9a8 0%, #4fbf8a 100%); border:none; border-radius:12px; padding:12px; cursor:pointer; margin-top:10px; display:block; touch-action:manipulation; }
     #stockBar { background:linear-gradient(90deg, #4fbf8a, #7fd9a8); }
+    .pks-cand { flex-wrap:wrap; }
+    .pks-cand.pinned { border-color:var(--pks-star); background:rgba(255,209,102,0.1); }
+    .pks-cand-btns { display:flex; gap:6px; width:100%; }
+    .pks-pin-btn { flex:1; min-height:40px; border-radius:9px; border:1.5px dashed var(--pks-border); background:rgba(169,142,232,0.08); color:var(--pks-text-dim); font-family:'Zen Maru Gothic',sans-serif; font-size:12.5px; font-weight:800; cursor:pointer; touch-action:manipulation; }
+    .pks-pin-btn.on { border-style:solid; border-color:var(--pks-star); background:linear-gradient(135deg, var(--pks-star), #ffb84d); color:#2a1f4d; }
+    .pks-pin-tag { font-size:10.5px; font-weight:900; color:#2a1f4d; background:var(--pks-star); border-radius:999px; padding:1px 8px; white-space:nowrap; }
+    .pks-pin-banner { font-size:12px; line-height:1.7; color:var(--pks-text-dim); border:1.5px dashed var(--pks-border); border-radius:10px; padding:9px 12px; margin-bottom:12px; }
+    .pks-pin-banner.on { color:var(--pks-text); border:1.5px solid var(--pks-star); background:rgba(255,209,102,0.12); }
+    .pks-pin-banner b { color:var(--pks-star-soft); }
+    .pks-pin-banner-sub { display:block; font-size:10.5px; color:var(--pks-text-dim); }
+    .pks-pin-edit { display:block; margin-top:6px; background:none; border:none; color:var(--pks-star); font-size:11.5px; font-weight:800; text-decoration:underline; cursor:pointer; padding:0; }
     /* ===== v7.21 週の記録 ===== */
     .pks-details { margin-top:12px; }
     .pks-details > summary { cursor:pointer; font-size:12px; font-weight:800; color:var(--pks-star-soft); padding:8px 0; }
@@ -607,7 +618,8 @@
 <div class="pks-tab pks-hidden" id="tab_poke">
 <div class="pks-panel">
   <div class="pks-panel-title">📋 候補にするポケモン</div>
-  <p class="pks-note">チェックしたポケモンの中から、編成を提案します。「編集」を押すと、下の入力欄に読み込まれます。</p>
+  <div id="pinSummary"></div>
+  <p class="pks-note">チェックしたポケモンの中から、編成を提案します。「編集」を押すと、下の入力欄に読み込まれます。<br><b style="color:var(--pks-star);">各行の「常駐にする」を押したポケモンは、エナジー効率にかかわらず、全時間帯で必ず編成します</b>（最大5体。伝説・幻ポケモンは、同時に編成できない組み合わせだと指定できません）。</p>
   <div id="candList"></div>
   <div class="pks-row2" style="margin-top:6px;">
     <button class="pks-btn-secondary" type="button" onclick="candSelectAll(true)" style="margin-top:0">すべて選ぶ</button>
@@ -656,6 +668,8 @@
 </div>
 
 <div class="pks-tab pks-hidden" id="tab_run">
+
+<div id="pinSummaryRun"></div>
 
 <div class="pks-modebar">
   <button class="pks-modebtn" type="button" data-mode="opt" onclick="showMode('opt')">⚡ 最適化計算<small>今週の編成・献立を決める</small></button>
@@ -753,6 +767,7 @@
   ・ プラス（プラスル・ストリンダー）は、ほかのプラス／マイナス持ちがチームにいると自分のLv1食材が追加で増えます。ビルドアップ（ヘラクロス）は、ランダムな食材と、料理の大成功率アップ（大成功まで積み上がる）を反映しています。おてつだいサポートSは、チームのランダムな1匹（自分を含む）のおてつだいを即完了する想定です（即完了分は、きのみと食材の獲得のみ数えます）<br>
   ・ おてつだいカバーS（ウインディ（ヒスイのすがた））は、チームのランダムな1匹（自分を含む）のおてつだいを、スキルレベルに応じた回数だけ即完了します（きのみ・食材のみ数えます）。さらに、対象のスキル確率に応じて「メインスキル発動可能ボーナス」が付く抽選があり、付いた場合は対象のスキルがもう1回発動する期待値を加えています。効果量は第三者の実測値で、公式の数値ではありません<br>
   ・ ほっぺすりすり（トゲデマル）は、自分を含むチームのランダムな1匹のげんきを回復し（Lv1〜6で9／12／16／20／27／35）、さらに、対象のスキル確率に応じて「メインスキル発動可能ボーナス」が付く抽選（スキルレベル分の回数）があり、付いた場合は対象のスキルがもう1回発動する期待値を加えています。通常のげんきエールSより回復量が少なめです<br>
+  ・ 📌常駐に指定したポケモンは、探索の対象にかかわらず、1週間のすべての時間帯で編成します。残りの枠だけを、エナジーが最大になるように選びます。常駐のポケモンは、鍋拡張の交代の対象にもなりません<br>
   ・ おてつだいブースト（ライコウ・エンテイ・スイクン）は、チーム全員のおてつだいを、チームの同タイプの異なる種類数に応じた回数だけ即完了する想定です（最大所持数を超えて貯まる分も、そのまま数えます）<br>
   ・ たくわえる（フワライド）は、「はきだす」が25%の確率で選ばれ、9回たくわえたら次は必ず「はきだす」になる前提の、1回あたりの期待エナジーで計算します<br>
   ・ バリヤード・メタモンは、チームの他のポケモンからランダムに1体のスキルをコピーする期待値で計算します（効果はバリヤード・メタモン自身のスキルレベルで計算）。コピー元が下の「含まれないスキル」だった場合は、効果なしとして扱います<br>
@@ -776,12 +791,12 @@
 
 </div>
 
-<p class="pks-footnote">豆腐メンタルパパのポケモンスリープ攻略ツール<br><span id="verStamp">ver. 2026-12-09 エナジー最適化ツール v8.1</span></p>
+<p class="pks-footnote">豆腐メンタルパパのポケモンスリープ攻略ツール<br><span id="verStamp">ver. 2026-12-09 エナジー最適化ツール v8.2</span></p>
 </div>
 
 <script src="analytics.js?v=1"></script>
 <script src="calc.js?v=7.0"></script>
-<script src="optimizer.js?v=8.1"></script>
+<script src="optimizer.js?v=8.2"></script>
 
 </body>
 </html>
