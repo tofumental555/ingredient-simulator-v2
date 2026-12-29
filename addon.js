@@ -1,4 +1,4 @@
-/* エナジー最適化ツール v8.5 追加分：きのみゾーン／月曜3食モード
+/* エナジー最適化ツール v8.6 追加分：きのみゾーン／月曜3食モード
    optimizer.js (v8.2) の「後」に読み込む */
 (() => {
 const ZE = [1408, 2002, 2762, 3813, 5264, 7274];   // サイコブレイクのエナジー Lv1〜6
@@ -100,50 +100,86 @@ refineGen = function* (search, C, set, R) {
   }
 };
 
-/* ---- 月曜3食：備蓄だけで材料がそろう合計エナジー最大の3品。鍋が足りなければ鍋拡張役を月曜に編成 ---- */
-// 鍋拡張役を月曜の「朝〜昼」「昼〜夜」に入れる
-function fixMon(sched, C, helpers) {
-  const ids = helpers.map(h => C.indexOf(h));
-  return sched.map((blk, b) => {
-    if (b > 1) return blk;
-    const t = blk.slice();
-    for (const h of ids) {
-      if (h < 0 || t.includes(h)) continue;
-      for (let q = t.length - 1; q >= 0; q--) {
-        if (ids.includes(t[q]) || C[t[q]].pinned || C[t[q]].kind === "berryZone") continue;
-        const t2 = t.slice(); t2[q] = h;
-        if (teamOk(t2, C)) { t[q] = h; break; }
+/* ---- 月曜3食：備蓄＋月曜に集まる食材（期待値）で作れる最大の3品。月曜の朝〜昼・昼〜夜の5体も一緒に選ぶ ---- */
+function fixMon(sched, C, team) {
+  const t = team.map(c => C.indexOf(c));
+  return sched.map((blk, b) => b < 2 ? t.slice() : blk);
+}
+// この編成で作れる、合計エナジー最大の3品（near＝1つ上の候補に足りない食材数）
+function bestTriple(sim, set, R, E, order) {
+  const caps = mealCapacities(sim.accPot, set);
+  const have = [new Float64Array(KN), new Float64Array(KN), new Float64Array(KN)];
+  for (let m = 0; m < 3; m++) for (let k = 0; k < KN; k++)
+    have[m][k] = (m ? have[m - 1][k] : (set.stockVec ? set.stockVec[k] : 0)) + sim.supBy[m * KN + k];
+  const stock = set.stockVec ? 0 : set.stockN;
+  const short = (t) => {   // t品目まで作るのに必要な備蓄の超過分
+    const cum = new Float64Array(KN), def = new Float64Array(KN);
+    t.forEach((j, m) => { for (let k = 0; k < KN; k++) { cum[k] += R[j].need[k]; def[k] = Math.max(def[k], cum[k] - have[m][k]); } });
+    return def.reduce((a, b) => a + b, 0) - stock;
+  };
+  const list = [0, 1, 2].map(m => order.filter(j => R[j].count <= caps[m]));
+  if (list.some(l => !l.length)) return null;
+  const mx = list.map(l => E[l[0]]);
+  let best = null, v = 0, near = Infinity;
+  for (const a of list[0]) {
+    if (E[a] + mx[1] + mx[2] <= v) break;
+    if (short([a]) > 1e-7) continue;
+    for (const b of list[1]) {
+      if (E[a] + E[b] + mx[2] <= v) break;
+      if (short([a, b]) > 1e-7) continue;
+      for (const c of list[2]) {
+        const x = E[a] + E[b] + E[c];
+        if (x <= v) break;
+        const sh = short([a, b, c]);
+        if (sh <= 1e-7) { v = x; best = [a, b, c]; break; }
+        near = Math.min(near, sh);
       }
     }
-    return t;
-  });
+  }
+  return best && { v, near, names: best.map(j => R[j].jp) };
 }
 function monPlan(C, set, R) {
   const { Edish } = recipeEnergy(R, set);
-  const pots = C.filter(c => c.isPot).slice(0, 8);
-  let subs = [[]];
-  for (const p of pots) subs = subs.concat(subs.filter(s => s.length < 3).map(s => s.concat(p)));
-  subs.sort((a, b) => a.length - b.length);   // 同じ結果なら、拡張役が少ないほうを採用
-  const ok = t => set.stockVec
-    ? set.stockVec.every((v, k) => t.reduce((a, j) => a + R[j].need[k], 0) <= v)
-    : t.reduce((a, j) => a + R[j].count, 0) <= set.stockN;
-  const size = Math.min(set.teamSize, C.length);
-  const order = C.map((c, i) => i).sort((a, b) => C[a].otebo - C[b].otebo || C[b].soloVal - C[a].soloVal);
-  let best = null, bv = 0;
-  for (const helpers of subs) {
-    const ids = helpers.map(h => C.indexOf(h));
-    const team = makeValidTeam(ids.concat(order.filter(i => !ids.includes(i))), C, size);
-    if (!ids.every(i => team.includes(i))) continue;
-    const sim = _simZ(Array.from({ length: 21 }, () => team), C, set, false);
-    const caps = mealCapacities(sim.accPot, set);
-    const list = m => R.map((r, j) => j).filter(j => R[j].count <= caps[m]);
-    const l0 = list(0), l1 = list(1), l2 = list(2);
-    for (const a of l0) for (const b of l1) for (const c of l2) {
-      const v = Edish[a] + Edish[b] + Edish[c];
-      if (v > bv + 1e-6 && ok([a, b, c])) { bv = v; best = { helpers, names: [a, b, c].map(j => R[j].jp) }; }
+  const order = R.map((r, j) => j).sort((a, b) => Edish[b] - Edish[a]);
+  const size = Math.min(set.teamSize, C.length), seen = new Map();
+  const score = team => {
+    const key = team.slice().sort((a, b) => a - b).join();
+    if (seen.has(key)) return seen.get(key);
+    let r = null;
+    if (teamOk(team, C) && pinOk(team, C)) {
+      const sim = _simZ(Array.from({ length: 21 }, () => team), C, set, false);
+      const t = bestTriple(sim, set, R, Edish, order);
+      if (t) r = Object.assign(t, { team, e: sim.berryE + sim.skillE });
     }
+    seen.set(key, r);
+    return r;
+  };
+  const better = (a, b) => a && (!b || a.v > b.v || (a.v === b.v && (a.near < b.near - 0.5 || (Math.abs(a.near - b.near) <= 0.5 && a.e > b.e))));
+  const ings = c => c.fr * c.ingList.reduce((s, x) => s + x[1], 0) / c.base0;
+  const all = C.map((c, i) => i);
+  const seeds = [
+    all.slice().sort((a, b) => ings(C[b]) - ings(C[a])),
+    all.slice().sort((a, b) => (C[b].isPot - C[a].isPot) || ings(C[b]) - ings(C[a])),
+    all.slice().sort((a, b) => C[b].soloVal - C[a].soloVal)
+  ];
+  let best = null;
+  for (const seed of seeds) {
+    let cur = score(makeValidTeam(seed, C, size));
+    let team = cur ? cur.team : makeValidTeam(seed, C, size);
+    for (let pass = 0; pass < 8; pass++) {
+      let next = cur;
+      for (let q = 0; q < size; q++) for (const y of all) {
+        if (team.includes(y)) continue;
+        const t = team.slice(); t[q] = y;
+        const r = score(t);
+        if (better(r, next)) next = r;
+      }
+      if (next === cur) break;
+      cur = next; team = next.team;
+    }
+    if (better(cur, best)) best = cur;
   }
-  return best;
+  return best && { team: best.team.map(i => C[i]), names: best.names };
 }
 const _full = fullGen;
 fullGen = function* (C, set, R, ...rest) { if (set.monday3) set.mon = monPlan(C, set, R); yield* _full(C, set, R, ...rest); };
@@ -151,21 +187,23 @@ const _both = bothGen;
 bothGen = function* (C, set, R, ...rest) { if (set.monday3) set.mon = monPlan(C, set, R); yield* _both(C, set, R, ...rest); };
 const _simZ = simulate;
 simulate = (sched, C, set, track, opts) => {
-  const h = set.monday3 && set.mon ? set.mon.helpers : [];
-  if (!h.length) return _simZ(sched, C, set, track, opts);
-  const C2 = C.concat(h.filter(x => !C.includes(x)));   // 絞り込み中の探索にも拡張役を含める
+  const h = set.monday3 && set.mon ? set.mon.team : null;
+  if (!h) return _simZ(sched, C, set, track, opts);
+  const C2 = C.concat(h.filter(x => !C.includes(x)));   // 絞り込み中の探索にも月曜の5体を含める
   return _simZ(fixMon(sched, C2, h), C2, set, track, opts);
 };
+// 月曜は食材を集めるため、鍋拡張役の途中交代はしない
+const _targets = potTargets;
+potTargets = (P, R, set) => { const t = _targets(P, R, set); if (set.monday3 && set.mon) t[1] = t[2] = Infinity; return t; };
 const _build = buildTimeline;
 buildTimeline = (sim, gs, caps, set, R) => {
   const T = _build(sim, gs, caps, set, R);
   const f = set.monday3 && set.mon ? set.mon.names.map(n => R.findIndex(r => r.jp === n)) : null;
   if (f && f.every(j => j >= 0)) {
-    T.fixed3 = f; T.allow0 = [f[0]];
-    for (let m = 0; m < 3; m++) {
-      T.cand[m] = [f[m]];
-      // 月曜に集まる食材はあてにせず、備蓄だけで作る
-      for (let k = 0; k < KN; k++) T.cumSup[m * KN + k] = set.stockVec ? set.stockVec[k] : 0;
+    const P = new Array(21).fill(-1); f.forEach((j, m) => P[m] = j);
+    if (tlEval(P, T).S <= T.stockN + 1e-7) {   // 材料がそろう場合だけ固定する
+      T.fixed3 = f; T.allow0 = [f[0]];
+      for (let m = 0; m < 3; m++) T.cand[m] = [f[m]];
     }
   }
   return T;
@@ -180,18 +218,15 @@ stockGen = function* (C, set, ...rest) { set.monday3 = false; yield* _stock(C, s
 
 const _render = renderOptResult;
 renderOptResult = (search, C, set, R, warnings, compact) => {
-  if (set.monday3 && !set.mon) warnings.push("月曜3食モード：備蓄と鍋容量（拡張役込み）で3食分を作れる料理がないため、適用していません。備蓄か持ち越しを増やしてください");
+  if (set.monday3 && !set.mon) warnings.push("月曜3食モード：備蓄と月曜の食材で3食分を作れないため、適用していません。備蓄か持ち越しを増やしてください");
   if (set.monday3 && set.mon) {
-    const h = set.mon.helpers;
-    search.best = fixMon(search.best, C, h);
+    search.best = fixMon(search.best, C, set.mon.team);
     const caps = mealCapacities(simulate(search.best, C, set, false).accPot, set);
-    const lines = set.mon.names.map((n, m) => {
+    warnings.push("月曜3食：" + set.mon.names.map((n, m) => {
       const r = R.find(x => x.jp === n);
-      return `${"朝昼夜"[m]}：${r.label}（${r.count}個／鍋${Math.round(caps[m])}個${r.count > caps[m] ? "・不足" : ""}）`;
-    });
-    warnings.push("月曜3食：" + lines.join("、"));
-    if (h.length) warnings.push("月曜の鍋拡張役：" + h.map(c => c.label).join("、") + "。鍋拡張は発動回数の期待値なので、発動しないと作れない場合があります");
-    warnings.push("月曜朝は拡張できる時間が約1時間のため、大型料理には日曜からの鍋拡張の持ち越しがおすすめです");
+      return `${"朝昼夜"[m]}：${r.label}（${r.count}個／鍋${Math.round(caps[m])}個）`;
+    }).join("、"));
+    warnings.push("月曜の朝〜昼・昼〜夜の編成：" + set.mon.team.map(c => c.label).join("、") + "。食材と鍋拡張は期待値のため、引きが悪いと作れない場合があります");
   }
   const z = simulate(search.best, C, set, false).zone;
   const txt = Object.entries(z).map(([t, v]) => `${t} +${v.toFixed(1)}%`).join("、");
@@ -212,7 +247,7 @@ renderOptResult = (search, C, set, R, warnings, compact) => {
 const panel = document.querySelector("#tab_cond .pks-panel");
 panel.insertAdjacentHTML("beforeend", `<div style="display:flex;align-items:center;justify-content:space-between;margin-top:14px;">
   <div><div style="font-size:13px;font-weight:700;">月曜3食は最強料理を確定で作る</div>
-  <div style="font-size:11px;color:var(--pks-text-dim);">材料は週末備蓄だけでまかない、鍋が足りなければ鍋拡張役を月曜に編成します</div></div>
+  <div style="font-size:11px;color:var(--pks-text-dim);">週末備蓄＋月曜に集まる食材で作れる最大の3食を選び、月曜の編成も合わせて決めます</div></div>
   <div class="pks-toggle-wrap${st.monday3 ? " on" : ""}" id="m3Toggle"><div class="pks-toggle"></div></div></div>`);
 const m3 = document.getElementById("m3Toggle");
 m3.onclick = () => { st.monday3 = !st.monday3; m3.classList.toggle("on", st.monday3); save(); };
@@ -223,16 +258,16 @@ const zt = document.getElementById("zType"), zv = document.getElementById("zVal"
 zt.value = st.type; zv.value = st.zone;
 zt.onchange = () => { st.type = zt.value; save(); };
 zv.oninput = () => { st.zone = zv.value; save(); };
-document.getElementById("verStamp").textContent = "ver. 2026-12-29 エナジー最適化ツール v8.5";
+document.getElementById("verStamp").textContent = "ver. 2026-12-29 エナジー最適化ツール v8.6";
 if (ENERGY && pokemonDB.length) renderUnsupportedSkills();
 // 説明タブ：古い注意書きを直し、追加内容を記載する
 const oldNote = [...document.querySelectorAll("#tab_info div")].find(d => !d.children.length && d.textContent.trim().startsWith("※ ゆびをふる"));
 if (oldNote) {
   oldNote.textContent = oldNote.textContent.replace("・きのみゾーン（サイコブレイク・ミュウツー）", "");
-  oldNote.insertAdjacentHTML("afterend", `<div style="margin:10px 0;"><div style="font-weight:800;color:var(--pks-star-soft);">🆕 v8.5の追加内容</div>
+  oldNote.insertAdjacentHTML("afterend", `<div style="margin:10px 0;"><div style="font-weight:800;color:var(--pks-star-soft);">🆕 v8.6の追加内容</div>
   ・ きのみゾーン（ミュウツー）に対応しました。スキル発動ごとに、エスパータイプのきのみエナジーが上がります（Lv1〜6で0.6／0.8／1.0／1.2／1.6／2.0％、上限24％）。固定エナジーも加算します<br>
   ・ 日曜からの持ち越しに、きのみゾーンのタイプと倍率を追加しました<br>
   ・ ミュウツーの編成期間を、月曜の朝〜昼から1区切りずつ伸ばして比較し、結果に表示します（料理優先モードでは非表示）<br>
-  ・ 「月曜3食は最強料理を確定で作る」モードを追加しました。材料は週末備蓄でまかない、鍋が足りなければ鍋拡張役を月曜に編成します。鍋拡張は期待値のため、発動しないと作れない場合があります（備蓄計算には適用しません）</div>`);
+  ・ 「月曜3食は最強料理を確定で作る」モードを追加しました。週末備蓄＋月曜に集まる食材で作れる最大の3食と、月曜の編成を選びます。食材と鍋拡張は期待値のため、発動しないと作れない場合があります（備蓄計算には適用しません）</div>`);
 }
 })();
