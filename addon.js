@@ -364,38 +364,28 @@ function drawChart() {
   const w = activeWeek(), tbl = document.getElementById("dailyTbl");
   if (!w || !tbl) return;
   let box = document.getElementById("weekChart");
-  if (!box) { tbl.parentElement.insertAdjacentHTML("beforebegin", `<div id="weekChart" style="margin-bottom:12px;"></div>`); box = document.getElementById("weekChart"); }
-  const cum = DAY_NAMES.map((_, d) => { const v = w.actual.act[d]; return v === "" || v == null || !Number.isFinite(Number(v)) ? null : Number(v); });
-  const act = cum.map((v, d) => v === null || (d > 0 && cum[d - 1] === null) ? null : v - (d ? cum[d - 1] : 0));
-  const plan = w.plan.dayTot, max = Math.max(1, ...plan, ...act.filter(v => v !== null));
-  const dishes = list => {
-    const n = new Map();
-    list.filter(Boolean).forEach(x => n.set(x, (n.get(x) || 0) + 1));
-    return [...n].map(([k, c]) => esc(k) + (c > 1 ? `×${c}` : "")).join("、") || "記録なし";
+  if (!box) { tbl.parentElement.insertAdjacentHTML("beforebegin", `<div id="weekChart" style="margin-bottom:8px;"></div>`); box = document.getElementById("weekChart"); }
+  let sum = 0;
+  const plan = w.plan.dayTot.map(v => sum += v);
+  const act = DAY_NAMES.map((_, d) => { const v = w.actual.act[d]; return v === "" || v == null || !Number.isFinite(Number(v)) ? null : Number(v); });
+  const max = Math.max(1, ...plan, ...act.filter(v => v !== null));
+  const X = d => 44 + d * 46, Y = v => 160 - v / max * 140;
+  const line = (vals, color, dash) => {
+    const pts = vals.map((v, d) => v === null ? null : [X(d), Y(v)]).filter(Boolean);
+    return `<polyline points="${pts.join(" ")}" fill="none" stroke="${color}" stroke-width="2.5" ${dash}/>` + pts.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="3.5" fill="${color}"/>`).join("");
   };
-  const bar = (name, v, color, food) => `<div style="display:flex;align-items:center;gap:6px;font-size:11px;">
-    <span style="width:28px;">${name}</span>
-    <div style="flex:1;height:12px;background:rgba(255,255,255,0.08);border-radius:6px;"><div style="width:${v === null ? 0 : Math.max(0, v / max * 100)}%;height:100%;background:${color};border-radius:6px;"></div></div>
-    <b style="width:76px;text-align:right;">${v === null ? "未入力" : fmtE(v)}</b></div>
-    <div style="font-size:10px;color:var(--pks-text-dim);margin:0 0 4px 34px;">🍽 ${food}</div>`;
-  const last = cum.reduce((r, v, d) => v === null ? r : d, -1);
-  const planCum = plan.slice(0, last + 1).reduce((a, b) => a + b, 0);
-  box.innerHTML = `<div class="pks-result-section-title">計画と実績の比較（その日のエナジーと料理）</div>
-    ${last >= 0 && planCum > 0 ? `<div style="font-size:12px;margin-bottom:6px;">${DAY_NAMES[last]}曜まで：計画 ${fmtE(planCum)}／実績 ${fmtE(cum[last])}（${(cum[last] / planCum * 100).toFixed(1)}%）</div>` : ""}` +
-    DAY_NAMES.map((day, d) => {
-      const planned = [0, 1, 2].map(b => w.plan.meals[3 * d + b]?.label);
-      const made = [0, 1, 2].map(b => {
-        const m = 3 * d + b, v = w.actual.cooks[m];
-        if (!v) return "";
-        if (v === "__none__") return "作らなかった";
-        return (RECIPES.find(r => r.jp === v)?.label || v) + (w.actual.great[m] ? "★" : "");
-      });
-      return `<div style="border-top:1px solid var(--pks-border);padding:4px 0;"><b style="font-size:12px;color:var(--pks-star-soft);">${day}</b>
-        ${bar("計画", plan[d], "#ffd166", dishes(planned))}${bar("実績", act[d], "#7fd9a8", dishes(made))}</div>`;
-    }).join("") + `<p class="pks-note">★は大成功です。実績のエナジーは、当日の累計−前日の累計で計算します。</p>`;
+  const txt = (x, y, t, a) => `<text x="${x}" y="${y}" font-size="10" fill="#9b8fc2" text-anchor="${a}">${t}</text>`;
+  const short = v => v >= 10000 ? Math.round(v / 10000).toLocaleString("ja-JP") + "万" : fmtE(v);
+  const last = act.reduce((r, v, d) => v === null ? r : d, -1);
+  box.innerHTML = `<div style="font-size:11px;"><span style="color:#ffd166;">- - 計画（累計）</span>　<span style="color:#7fd9a8;">━ 実績（累計）</span></div>
+    <svg viewBox="0 0 340 180" style="width:100%;max-width:520px;display:block;">
+    ${[0, 0.5, 1].map(r => `<line x1="40" x2="326" y1="${Y(max * r)}" y2="${Y(max * r)}" stroke="rgba(169,142,232,0.2)"/>` + txt(37, Y(max * r) + 3, short(max * r), "end")).join("")}
+    ${DAY_NAMES.map((n, d) => txt(X(d), 175, n, "middle")).join("")}
+    ${line(plan, "#ffd166", 'stroke-dasharray="5 4"')}${line(act, "#7fd9a8", "")}</svg>
+    ${last >= 0 && plan[last] > 0 ? `<div style="font-size:12px;">${DAY_NAMES[last]}曜時点：計画の${(act[last] / plan[last] * 100).toFixed(1)}%（差 ${act[last] >= plan[last] ? "+" : ""}${fmtE(act[last] - plan[last])}）</div>` : ""}`;
 }
-const _syncCooks = syncCooks;
-syncCooks = () => { _syncCooks(); drawChart(); };
+const _syncAct = syncActuals;
+syncActuals = () => { _syncAct(); drawChart(); };
 drawChart();
 // 結果：折りたたみ・曜日タブ・X投稿（まとめ画像つき）
 const res = document.getElementById("optResult");
