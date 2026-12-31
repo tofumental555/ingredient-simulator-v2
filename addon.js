@@ -38,6 +38,12 @@ const boost = type => run.C.forEach((c, i) => {
 });
 const _apply = applySkill;
 applySkill = (P, trig, i, T, C, s, set, X) => {
+  if (P.kind === "heal2") {   // いやしのはどう：自分を含むランダムな2匹がげんき回復＋おてつだい即完了
+    const share = Math.min(2, T.length) / T.length;
+    const nH = T.some(j => C[j].name === P.latiosName) ? P.helpsL : P.helps;
+    for (const j of T) { X.add[j] += trig * P.val * share; X.extraH[j] += trig * nH * share; }
+    return;
+  }
   if (P.kind !== "berryZone") return _apply(P, trig, i, T, C, s, set, X);
   X.skillE += trig * P.val * (1 + set.field);
   run.zone[P.zType] = Math.min(ZMAX, (run.zone[P.zType] || 0) + trig * P.step);
@@ -514,4 +520,8 @@ function fold() {
 }
 new MutationObserver(fold).observe(res, { childList: true });
 fold();
+// 説明タブの記述を合わせる
+document.getElementById("tab_info").querySelectorAll(".pks-panel").forEach(panel => panel.childNodes.forEach(n => {
+  if (n.nodeType === 3) n.textContent = n.textContent.replace("自分以外のランダムな2匹", "自分を含むランダムな2匹");
+}));
 })();
