@@ -21,18 +21,19 @@ a{color:#ffd166}
 .chips{display:flex;gap:4px;margin:8px 0}
 .chips button{padding:8px 2px;font-size:12px;background:#161029;color:#b3a8d8}
 .chips button.on{background:#ffd166;color:#2a1f4d}
-#list,.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;max-height:300px;overflow-y:auto}
+#list,.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:6px;max-height:300px;overflow-y:auto}
 #list button,.grid button{background:#161029;color:#ece6fa;font-size:11px;padding:8px 2px;border:2px solid transparent}
 #list button.on,.grid button.on{border-color:#ffd166;background:#3a2d6b}
 .ico{display:flex;align-items:center;justify-content:center;width:40px;height:40px;margin:0 auto 4px;border-radius:50%;font-size:19px;border:2px solid rgba(255,255,255,.35)}
 .chk{display:flex;gap:14px;flex-wrap:wrap;font-size:13px}
+@media (min-width:700px){body{padding-left:24px;padding-right:24px}main{max-width:none}#list,.grid{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}}
 </style>
 </head>
 <body>
 <main>
 <div style="display:flex;align-items:center;gap:8px;font-size:11px;font-weight:800;letter-spacing:0.12em;color:#ffd166;margin-bottom:8px;">✦ POKEMON SLEEP TOOLS</div>
 <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-bottom:20px;">
-  <a href="index.html" style="padding:8px 16px;border-radius:8px;font-family:'Zen Maru Gothic',sans-serif;font-size:13px;text-decoration:none;box-shadow:0 2px 4px rgba(0,0,0,0.2);background:#ff9f1c;color:#2a1f4d;font-weight:800;">食材シミュレーター</a>
+  <a href="index.html" style="padding:8px 16px;border-radius:8px;font-family:'Zen Maru Gothic',sans-serif;font-size:13px;text-decoration:none;box-shadow:0 2px 4px rgba(0,0,0,0.2);background:#ff9f1c;color:#2a1f4d;font-weight:800;">← 食材シミュレーター</a>
   <a href="optimizer.html" style="padding:8px 16px;border-radius:8px;font-family:'Zen Maru Gothic',sans-serif;font-size:13px;text-decoration:none;box-shadow:0 2px 4px rgba(0,0,0,0.2);background:#6a4cff;color:#fff;font-weight:700;">エナジー最適化</a>
   <a href="https://www.tofumentalpapa.com/entry/pksl_homepage" style="padding:8px 16px;border-radius:8px;font-family:'Zen Maru Gothic',sans-serif;font-size:13px;text-decoration:none;box-shadow:0 2px 4px rgba(0,0,0,0.2);background:#00a86b;color:#fff;font-weight:700;">ブログ</a>
 </div>
