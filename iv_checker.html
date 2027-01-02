@@ -212,7 +212,8 @@ function evaluate(p, ind, key, tap, evo) {
   const sl = evo === null ? 7 : Math.min(7, 1 + evo + up);
   const help = (1 - st.fr) * st.bp * berry + st.fr * ingE;
   // 内訳：[きのみ, 食材, スキル, おてぼで増える他の4体分]
-  BD = [(ingHelps * (1 - st.fr) + (night - nightOk)) * st.bp * berry, ingHelps * st.fr * ingE, trig * skillEnergy(p, sl, berry, help), n("おてぼ") ? TM.gain : 0];
+  BD = [(ingHelps * (1 - st.fr) + (night - nightOk)) * st.bp * berry, ingHelps * st.fr * ingE, trig * skillEnergy(p, sl, berry, help), n("おてぼ") ? TM.gain : 0,
+    trig, ingHelps * st.fr * st.ingList.reduce((a, x) => a + x[1], 0)];   // 5・6番目はスキル回数と食材の個数（1日）
   return BD[0] + BD[1] + BD[2] + BD[3];
 }
 
@@ -297,20 +298,21 @@ function judge(c) {
   if (badGold.length) warn.push(`金スキル確定にしたLv${badGold.map(i => SLOTS[i]).join("・")}の枠が、金スキルではありません`);
   if (mine > max * (1 + 1e-9) && !warn.length) warn.push("原因不明で最高個体を上回りました。この画面を開発者に共有してください");
   // エナジーの内訳（配列は平均）
-  const parts = ind => { const sum = [0, 0, 0, 0]; pats.forEach(pat => { evaluate(p, Object.assign({}, ind, { pat }), key, tap, evo); BD.forEach((v, i) => sum[i] += v / pats.length); }); return sum; };
+  const parts = ind => { const sum = [0, 0, 0, 0, 0, 0]; pats.forEach(pat => { evaluate(p, Object.assign({}, ind, { pat }), "energy", tap, evo); BD.forEach((v, i) => sum[i] += v / pats.length); }); return sum; };
   let mineBD = null, table = "";
-  if (key === "energy") {
+  {
     mineBD = parts(Object.assign({}, base, { nu: c.nu, nd: c.nd, subs: c.subs.map((x, i) => i < k ? x : "その他") }));
     const bestBD = parts(best), f = v => Math.round(v).toLocaleString("ja-JP"), td = "padding:3px 0;text-align:right;";
     table = `<table style="width:100%;font-size:12px;border-collapse:collapse;margin:8px 0"><tr style="color:#9b8fc2"><td>内訳</td><td style="${td}">あなた</td><td style="${td}">最高</td></tr>` +
-      ["🍒 きのみ", "🍳 食材", "⚡ スキル", "🤝 おてぼ（他の4体の増加分）"].map((n, i) => `<tr style="border-top:1px solid rgba(169,142,232,.25)"><td>${n}</td><td style="${td}">${f(mineBD[i])}</td><td style="${td}">${f(bestBD[i])}</td></tr>`).join("") + `</table>`;
+      ["🍒 きのみ", "🍳 食材", "⚡ スキル", "🤝 おてぼ（他の4体の増加分）"].map((n, i) => `<tr style="border-top:1px solid rgba(169,142,232,.25)"><td>${n}</td><td style="${td}">${f(mineBD[i])}</td><td style="${td}">${f(bestBD[i])}</td></tr>`).join("") +
+      [["⚡ スキル回数／日", 4, 2, "回"], ["🍳 食材獲得数／日", 5, 1, "個"]].map(([n, i, d, u]) => `<tr style="border-top:1px solid rgba(169,142,232,.25);color:#ffe9b0"><td>${n}</td><td style="${td}">${mineBD[i].toFixed(d)}${u}</td><td style="${td}">${bestBD[i].toFixed(d)}${u}</td></tr>`).join("") + `</table>`;
   }
   const label = (list, v) => (list.find(x => x[0] === v) || [])[1] || v;
   const fmt = v => key === "energy" || (key === "ing" && $("imode").value === "energy") ? Math.round(v).toLocaleString("ja-JP") : key === "skill" ? `${v.toFixed(2)}回/日` : `${v.toFixed(1)}個/日`;
   const pct = x => x >= 0.01 ? (x * 100).toFixed(1) : (x * 100).toPrecision(2);
   const html = `<div class="box">
     <div style="font-weight:900;color:#ffd166">${title(c)}　Lv${lv}（サブスキル${k}個）</div>
-    ${warn.length ? `<div style="color:#ff9e9e;font-size:12px;margin-bottom:6px">⚠ ${warn.join("／")}</div>` : ""}<div class="note">最高個体に対して</div><div class="big">${max > 0 ? (mine / max * 100).toFixed(1) : "0"}%</div>
+    ${warn.length ? `<div style="color:#ff9e9e;font-size:12px;margin-bottom:6px">⚠ ${warn.join("／")}<br>スキル ${r.mineBD[4].toFixed(2)}回／食材 ${r.mineBD[5].toFixed(1)}個（1日）</div>` : ""}<div class="note">最高個体に対して</div><div class="big">${max > 0 ? (mine / max * 100).toFixed(1) : "0"}%</div>
     <div>あなたの個体：${fmt(mine)} ／ 最高：${fmt(max)}</div>${table}
     <div style="margin-top:10px;font-size:18px">順位：<b style="color:#ffd166">${(better + 1).toLocaleString("ja-JP")}位</b> ／ ${total.toLocaleString("ja-JP")}通り中（<b style="color:#ffd166">上位${topPct(better + 1, total)}%</b>）</div>
     <div style="margin-top:8px">この個体以上が出る確率${sel === "all" ? "" : `（${sel}の中で）`}：<b style="color:#ffd166">${pct(prob)}%</b>${prob > 0 ? `（約${Math.max(1, Math.round(1 / prob)).toLocaleString("ja-JP")}匹に1匹）` : ""}</div>
