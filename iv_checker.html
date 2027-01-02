@@ -48,6 +48,7 @@ a{color:#ffd166}
   <div><label>進化回数（進化分のみの場合）</label><select id="evo"><option value="0">0回（Lv1）</option><option value="1">1回（Lv2）</option><option value="2">2回（Lv3）</option></select></div></div>
   <label>現在のレベル</label><input type="number" id="curLv" min="1" max="100" value="50" inputmode="numeric" style="width:100%;padding:9px;border-radius:9px;background:#161029;color:#ece6fa;border:1px solid rgba(169,142,232,.4);font-size:16px">
   <div id="subs" class="row"></div>
+  <button type="button" id="add" style="background:#a98ee8;margin-top:12px">＋ この個体を比較に追加</button>
 </div>
 <div class="box">
   <div style="font-weight:900;font-size:14px;margin-bottom:8px">📂 登録ポケモンを比較に追加</div>
@@ -55,7 +56,6 @@ a{color:#ffd166}
   <div class="chips" id="sspec"></div>
   <div id="saved" class="grid"></div>
 </div>
-<button type="button" id="add" style="background:#a98ee8;margin-bottom:8px">＋ この個体を比較に追加</button>
 <div class="box">
   <div style="font-weight:900;font-size:14px">⚖️ 評価の条件</div>
   <div class="row">
@@ -372,7 +372,12 @@ async function init() {
       c.lv = Math.min(100, Math.max(1, Math.round(Number(e.target.value)) || c.lv));
       e.target.value = c.lv;
     };
-    $("add").onclick = () => { if (LIST.length >= 10) return; LIST.push(current()); drawList(); };
+    $("add").onclick = () => {   // 追加先の一覧は下にあるので、ボタンの表示で知らせる
+      const full = LIST.length >= 10;
+      if (!full) { LIST.push(current()); drawList(); }
+      $("add").textContent = full ? "比較できるのは10体までです" : `✓ 追加しました（比較リスト ${LIST.length}体）`;
+      setTimeout(() => $("add").textContent = "＋ この個体を比較に追加", 1500);
+    };
     $("cmp").onclick = e => { const b = e.target.closest("button"); if (!b) return;
       LIST.splice(Number(b.dataset.i), 1); drawList(); document.dispatchEvent(new Event("cmpchange")); };
     $("go").onclick = async () => {
