@@ -33,7 +33,7 @@ a{color:#ffd166}
 <main>
 <div style="display:flex;align-items:center;gap:8px;font-size:11px;font-weight:800;letter-spacing:0.12em;color:#ffd166;margin-bottom:8px;">✦ POKEMON SLEEP TOOLS</div>
 <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-bottom:20px;">
-  <a href="index.html" style="padding:8px 16px;border-radius:8px;font-family:'Zen Maru Gothic',sans-serif;font-size:13px;text-decoration:none;box-shadow:0 2px 4px rgba(0,0,0,0.2);background:#ff9f1c;color:#2a1f4d;font-weight:800;">食材シミュレーター</a>
+  <a href="index.html" style="padding:8px 16px;border-radius:8px;font-family:'Zen Maru Gothic',sans-serif;font-size:13px;text-decoration:none;box-shadow:0 2px 4px rgba(0,0,0,0.2);background:#ff9f1c;color:#2a1f4d;font-weight:800;">← 食材シミュレーター</a>
   <a href="optimizer.html" style="padding:8px 16px;border-radius:8px;font-family:'Zen Maru Gothic',sans-serif;font-size:13px;text-decoration:none;box-shadow:0 2px 4px rgba(0,0,0,0.2);background:#6a4cff;color:#fff;font-weight:700;">エナジー最適化</a>
   <a href="https://www.tofumentalpapa.com/entry/pksl_homepage" style="padding:8px 16px;border-radius:8px;font-family:'Zen Maru Gothic',sans-serif;font-size:13px;text-decoration:none;box-shadow:0 2px 4px rgba(0,0,0,0.2);background:#00a86b;color:#fff;font-weight:700;">ブログ</a>
 </div>
@@ -71,6 +71,8 @@ a{color:#ffd166}
   <div id="ingBox" style="display:none"><label>食材の集計方法</label><select id="imode"><option value="count">全食材の個数</option><option value="one">特定の食材の個数</option><option value="energy">全食材のエナジー</option></select>
   <div id="oneBox" style="display:none"><label>集計する食材</label><select id="ingName"></select></div></div>
   <label>チームのおてぼ（自分以外の4体のうち何体が持っているか）</label><select id="team"><option value="0">0体</option><option value="1">1体</option><option value="2">2体</option><option value="3">3体</option><option value="4">4体</option></select>
+  <label>他の4体（きのみバースト・おてぼの効果の計算に使用）</label><div id="mates"></div>
+  <label>料理1食のエナジー（料理チャンスの換算用）</label><input type="text" id="dish" value="30000" inputmode="numeric">
   <label><input type="checkbox" id="tap"> 睡眠中も毎分タップする</label>
   <label style="margin-top:12px">サブスキル抽選前提：金スキル確定にする枠</label>
   <div class="chk"><span><input type="checkbox" class="gold" value="0"> Lv10</span><span><input type="checkbox" class="gold" value="1"> Lv25</span><span><input type="checkbox" class="gold" value="2"> Lv50</span></div>
@@ -80,7 +82,7 @@ a{color:#ffd166}
 <div id="out" style="margin-top:12px"></div>
 <p class="note">
 ・1日（起床15.5時間＋睡眠8.5時間）、げんき81以上で計算した目安です。キャンプチケットとフィールドボーナスは含みません。<br>
-・エナジーは、きのみと食材の基礎エナジーの合計です。料理の倍率は含みません。スキルは、エナジー獲得系・食材獲得系・きのみバースト系（自分の分のみ）・きのみゾーンの固定エナジーを加算します。回復、料理チャンス、鍋拡張、おてつだい系は加算しません。<br>
+・エナジーは、きのみ・食材の基礎エナジーとスキルの換算値の合計です（料理の倍率は含みません）。他の4体は性格・サブスキルなしで計算し、指定すると、自分のおてぼで増える4体分の稼ぎと、きのみバーストで集める4体のきのみを加えます。おてつだい系は即完了分のお手伝い、料理チャンスは「大成功率の上昇×料理1食のエナジー」、鍋拡張は「増える枠×食材の平均エナジー」の概算です。げんき回復系は、げんき81以上が前提のため加算しません<br>
 ・「進化分のみ」は、1＋進化回数＋スキルレベルアップのサブスキルで計算します。<br>
 ・サブスキルの出現率は、白12.5％・青6％・金2％（1種あたり）とし、取得済みを除いて枠ごとに抽選します。金確定の枠は、残りの金スキル（全7種）から均等に抽選します。<br>
 ・性格25種と食材配列は、それぞれ均等に出る仮定です。順位は、確率で重み付けしない組み合わせの数で数えます。
@@ -122,16 +124,26 @@ function onSpecies(name) {
 // スキル1回あたりのエナジー（エナジーに直結しないスキルは0）
 const STOCK = [[600,1020,1500,2040,2640,3300,4020,4920,6480,8880,12120],[853,1450,2132,2900,3753,4691,5715,6995,9213,12625,17231],[1177,2001,2943,4002,5179,6474,7886,9652,12712,17420,23776],[1625,2763,4063,5526,7151,8939,10889,13327,17552,24052,32827],[2243,3813,5607,7626,9869,12336,15028,18393,24225,33197,45309],[3099,5268,7747,10536,13635,17044,20763,25412,33469,45865,62600],[4502,7653,11255,15307,19809,24761,30163,36916,48621,66629,90940]];
 const ING6 = [6,8,11,14,17,21,24];
-function skillEnergy(p, sl, berry) {
+function skillEnergy(p, sl, berry, help) {
   const SE = EN.skillEnergy, N = SE.names.jp, t = p.skillType || "", at = a => a[Math.min(sl, a.length) - 1];
   const ingAvg = EN.ingredients.reduce((a, i) => a + i.base, 0) / EN.ingredients.length;
   if (p.skillIngredients && p.skillIngredients.length && p.skillIngCount > 0)
     return p.skillIngCount * p.skillIngredients.reduce((a, n) => a + ((EN.ingredients.find(i => i.jp === n) || {}).base || 0), 0) / p.skillIngredients.length;
   if (p.name === "ミュウツー") return at([1408,2002,2762,3813,5264,7274]);
-  if (p.name === "ミミッキュ") return at([8,10,15,17,19,21]) * 1.36 * berry;
-  if (t === "りゅうせいぐん") return at([12,21,29,38,43,48]) * berry;
-  if (t === "みかづきのいのり") return at([5,9,13,17,21,25]) * berry;
-  if (t === SE.berryBurst.jp) return at(SE.berryBurst.own) * berry;
+  const mates = TM.mates, others = mates.reduce((a, m) => a + m.berry, 0), helpSum = help + mates.reduce((a, m) => a + m.help, 0), helpAvg = helpSum / (mates.length + 1);
+  const kinds = type => Math.min(5, Math.max(1, new Set([p, ...mates.map(m => m.p)].filter(x => x.type === type).map(x => x.name)).size));
+  const row = a => a[Math.min(sl, a.length) - 1];
+  if (p.name === "ミミッキュ") return (at([8,10,15,17,19,21]) * berry + at([1,2,2,3,4,5]) * others) * 1.36;
+  if (t === "りゅうせいぐん") { const n = kinds("ドラゴン") - 1, lat = mates.some(m => m.p.name === "ラティアス") ? at([2,4,6,8,9,10]) : 0; return (row(METEOR[0])[n] + lat) * berry + row(METEOR[1])[n] * others; }
+  if (t === "みかづきのいのり") { const n = kinds("エスパー") - 1; return row(LUNAR[0])[n] * berry + row(LUNAR[1])[n] * others; }
+  if (t === SE.berryBurst.jp) return at(SE.berryBurst.own) * berry + at(SE.berryBurst.others || [1,2,2,3,4,5]) * others;
+  if (t.startsWith("おてつだいブースト")) { const m = t.match(/[(（]([^)）]+)[)）]/); return row(BOOST)[kinds(m ? m[1] : "") - 1] * helpSum; }
+  if (t === "おてつだいサポートS") return at([6,7,8,9,10,11,12]) * helpAvg;
+  if (t === "おてつだいカバーS") return at([3,3,4,4,5,6,7]) * helpAvg;
+  const dish = Number($("dish").value) || 0, pot = at([7,10,12,17,22,27,31]) * ingAvg, cc = at([4,5,6,7,8,10]) / 100;
+  if (t === "料理チャンスS") return cc * dish;
+  if (t === "料理パワーアップS") return pot;
+  if (t.startsWith("マジカルフレイム")) return pot + (sl >= 7 ? 0.05 : cc / 2) * dish;
   if (t === "食材ゲットS") return ingAvg * (p.name === "デリバード" ? at([4,6,8,10,12,15,17]) : /プラスル|ハイなすがた/.test(p.name) ? at([5,7,9,11,13,16,18]) : at(ING6));
   if (t === "ビルドアップ") return ingAvg * at(ING6);
   if (t === "ナイトメア") return at([2640,3753,5178,7149,9870,13638,18515]);
@@ -152,6 +164,28 @@ function cappedSkill(n, p, cap) {
   const p0 = Math.pow(1 - p, n), p1 = n >= 1 ? n * p * Math.pow(1 - p, n - 1) : n * p;
   return cap === 1 ? 1 - p0 : 2 - 2 * p0 - p1;
 }
+
+// 他の4体（個体差なしで計算）と、自分のおてぼによる増加分
+let TM = { mates: [], gain: 0 };
+const berryOf = (type, lv) => { const b = (EN.berry.types.find(t => t.jp === type) || {}).base || 0; return Math.max(b + lv - 1, Math.round(b * Math.pow(1.025, lv - 1))); };
+const ingBase = n => (EN.ingredients.find(i => i.jp === n) || {}).base || 0;
+function teamInfo() {
+  const s0 = Math.min(Number($("team").value) * 0.05, 0.35), s1 = Math.min(s0 + 0.05, 0.35);
+  const mates = [0, 1, 2, 3].map(i => {
+    const p = DB.find(x => x.name === $("mate" + i).value);
+    if (!p) return null;
+    const lv = Math.min(100, Math.max(1, Number($("mlv" + i).value) || 50));
+    const st = PKS.pokemonStats(p, { p: p.name, lv, sl: 6, pat: "aaa", nu: "other", nd: "other", subs: Array(5).fill("その他") }, { camp: false, campSpeed: 1, campInv: 1, timeMult: 1, ingPlus: 0, invPlus: 0, skillRateMult: 1, extraPerHelp: 0 });
+    const berry = berryOf(p.type, lv);
+    const help = (1 - st.fr) * st.bp * berry + st.fr * st.ingList.reduce((a, x) => a + x[1] * ingBase(x[0]), 0);
+    return { p, berry, help, day: help * 86400 / (st.baseTime * (1 - s0) * 0.45) };
+  }).filter(Boolean);
+  return { mates, gain: mates.reduce((a, m) => a + m.day, 0) * ((1 - s0) / (1 - s1) - 1) };
+}
+// りゅうせいぐん・みかづきのいのり：[自分の数, 他の1体の数]（行＝スキルLv、列＝同タイプの種類数）
+const METEOR = [[[12,14,18,18,20],[21,24,29,30,33],[29,29,35,37,41],[38,39,42,45,49],[43,44,48,49,53],[48,50,55,55,58]], [[1,1,1,2,2],[1,1,1,2,2],[1,2,2,3,3],[1,2,3,4,4],[2,3,4,5,5],[3,4,4,5,5]]];
+const LUNAR = [[[5,7,9,12,14],[9,12,15,16,19],[13,17,18,20,24],[17,19,25,28,29],[21,24,27,28,30],[25,29,30,31,32]], [[1,1,1,1,2],[1,1,1,2,3],[1,1,2,3,4],[1,2,2,3,5],[1,2,3,5,7],[1,2,4,6,9]]];
+const BOOST = [[2,2,3,4,6],[3,3,4,5,7],[3,3,5,6,8],[4,4,6,7,9],[4,5,7,8,10],[5,6,8,9,11]];
 
 // 1個体の1日あたりの成績
 function evaluate(p, ind, key, tap, evo) {
@@ -176,7 +210,8 @@ function evaluate(p, ind, key, tap, evo) {
   const k = SLOTS.filter(x => x <= ind.lv).length;
   const up = ind.subs.slice(0, k).reduce((a, x) => a + (/スキルレベル.*M/.test(x) ? 2 : /スキルレベル.*S/.test(x) ? 1 : 0), 0);
   const sl = evo === null ? 7 : Math.min(7, 1 + evo + up);
-  return (ingHelps * (1 - st.fr) + (night - nightOk)) * st.bp * berry + ingHelps * st.fr * ingE + trig * skillEnergy(p, sl, berry);
+  const help = (1 - st.fr) * st.bp * berry + st.fr * ingE;
+  return (ingHelps * (1 - st.fr) + (night - nightOk)) * st.bp * berry + ingHelps * st.fr * ingE + trig * skillEnergy(p, sl, berry, help) + (n("おてぼ") ? TM.gain : 0);
 }
 
 // 性格25種を、計算上の↑↓の組にまとめる（EXPは影響なし）
@@ -228,6 +263,7 @@ function subSets(k, goldSlots) {
 function judge(c) {
   const p = DB.find(x => x.name === c.name), key = $("key").value, lv = c.lv, tap = $("tap").checked;
   
+  TM = teamInfo();
   const k = SLOTS.filter(x => x <= lv).length;
   const base = { p: p.name, lv, sl: 6 }, evo = $("slm").value === "evo" ? c.evo : null;
   const sel = c.pat, pats = sel === "all" ? patterns(p) : [sel];
@@ -317,6 +353,7 @@ async function init() {
     $("nd").innerHTML = PKS.NATURES_DOWN.map(x => opt(x[0], x[1])).join("");
     $("subs").innerHTML = SLOTS.map((l, i) => `<div><label>サブスキル Lv${l}</label><select id="s${i}">${allSubs().map(s => opt(s, s)).join("")}</select></div>`).join("");
     for (let i = 0; i < 5; i++) $("s" + i).value = "その他";
+    $("mates").innerHTML = [0, 1, 2, 3].map(i => `<div style="display:grid;grid-template-columns:1fr 80px;gap:6px;margin-bottom:6px"><select id="mate${i}">${opt("", "指定なし") + DB.map(p => opt(p.name, p.name)).join("")}</select><input type="text" id="mlv${i}" value="50" inputmode="numeric" aria-label="レベル"></div>`).join("");
     const chips = [["", "すべて"], ["きのみ", "🍒きのみ"], ["食材", "🍳食材"], ["スキル", "⚡スキル"], ["オール", "⭐オール"]];
     $("spec").innerHTML = chips.map(([v, l]) => `<button type="button" data-v="${v}" class="${v ? "" : "on"}">${l}</button>`).join("");
     $("spec").onclick = e => { const b = e.target.closest("button"); if (!b) return; spec = b.dataset.v; [...$("spec").children].forEach(x => x.classList.toggle("on", x === b)); fill(); };
