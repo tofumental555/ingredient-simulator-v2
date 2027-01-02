@@ -166,7 +166,7 @@ function cappedSkill(n, p, cap) {
 }
 
 // 他の4体（個体差なしで計算）と、自分のおてぼによる増加分
-let TM = { mates: [], gain: 0 };
+let TM = { mates: [], gain: 0 }, BD = [0, 0, 0, 0];
 const berryOf = (type, lv) => { const b = (EN.berry.types.find(t => t.jp === type) || {}).base || 0; return Math.max(b + lv - 1, Math.round(b * Math.pow(1.025, lv - 1))); };
 const ingBase = n => (EN.ingredients.find(i => i.jp === n) || {}).base || 0;
 function teamInfo() {
@@ -211,7 +211,9 @@ function evaluate(p, ind, key, tap, evo) {
   const up = ind.subs.slice(0, k).reduce((a, x) => a + (/スキルレベル.*M/.test(x) ? 2 : /スキルレベル.*S/.test(x) ? 1 : 0), 0);
   const sl = evo === null ? 7 : Math.min(7, 1 + evo + up);
   const help = (1 - st.fr) * st.bp * berry + st.fr * ingE;
-  return (ingHelps * (1 - st.fr) + (night - nightOk)) * st.bp * berry + ingHelps * st.fr * ingE + trig * skillEnergy(p, sl, berry, help) + (n("おてぼ") ? TM.gain : 0);
+  // 内訳：[きのみ, 食材, スキル, おてぼで増える他の4体分]
+  BD = [(ingHelps * (1 - st.fr) + (night - nightOk)) * st.bp * berry, ingHelps * st.fr * ingE, trig * skillEnergy(p, sl, berry, help), n("おてぼ") ? TM.gain : 0];
+  return BD[0] + BD[1] + BD[2] + BD[3];
 }
 
 // 性格25種を、計算上の↑↓の組にまとめる（EXPは影響なし）
@@ -294,19 +296,28 @@ function judge(c) {
   const badGold = [...document.querySelectorAll(".gold:checked")].map(x => Number(x.value)).filter(i => i < k && c.subs[i] !== "その他" && rarity(c.subs[i]) !== "gold");
   if (badGold.length) warn.push(`金スキル確定にしたLv${badGold.map(i => SLOTS[i]).join("・")}の枠が、金スキルではありません`);
   if (mine > max * (1 + 1e-9) && !warn.length) warn.push("原因不明で最高個体を上回りました。この画面を開発者に共有してください");
+  // エナジーの内訳（配列は平均）
+  const parts = ind => { const sum = [0, 0, 0, 0]; pats.forEach(pat => { evaluate(p, Object.assign({}, ind, { pat }), key, tap, evo); BD.forEach((v, i) => sum[i] += v / pats.length); }); return sum; };
+  let mineBD = null, table = "";
+  if (key === "energy") {
+    mineBD = parts(Object.assign({}, base, { nu: c.nu, nd: c.nd, subs: c.subs.map((x, i) => i < k ? x : "その他") }));
+    const bestBD = parts(best), f = v => Math.round(v).toLocaleString("ja-JP"), td = "padding:3px 0;text-align:right;";
+    table = `<table style="width:100%;font-size:12px;border-collapse:collapse;margin:8px 0"><tr style="color:#9b8fc2"><td>内訳</td><td style="${td}">あなた</td><td style="${td}">最高</td></tr>` +
+      ["🍒 きのみ", "🍳 食材", "⚡ スキル", "🤝 おてぼ（他の4体の増加分）"].map((n, i) => `<tr style="border-top:1px solid rgba(169,142,232,.25)"><td>${n}</td><td style="${td}">${f(mineBD[i])}</td><td style="${td}">${f(bestBD[i])}</td></tr>`).join("") + `</table>`;
+  }
   const label = (list, v) => (list.find(x => x[0] === v) || [])[1] || v;
   const fmt = v => key === "energy" || (key === "ing" && $("imode").value === "energy") ? Math.round(v).toLocaleString("ja-JP") : key === "skill" ? `${v.toFixed(2)}回/日` : `${v.toFixed(1)}個/日`;
   const pct = x => x >= 0.01 ? (x * 100).toFixed(1) : (x * 100).toPrecision(2);
   const html = `<div class="box">
     <div style="font-weight:900;color:#ffd166">${title(c)}　Lv${lv}（サブスキル${k}個）</div>
     ${warn.length ? `<div style="color:#ff9e9e;font-size:12px;margin-bottom:6px">⚠ ${warn.join("／")}</div>` : ""}<div class="note">最高個体に対して</div><div class="big">${max > 0 ? (mine / max * 100).toFixed(1) : "0"}%</div>
-    <div>あなたの個体：${fmt(mine)} ／ 最高：${fmt(max)}</div>
+    <div>あなたの個体：${fmt(mine)} ／ 最高：${fmt(max)}</div>${table}
     <div style="margin-top:10px;font-size:18px">順位：<b style="color:#ffd166">${(better + 1).toLocaleString("ja-JP")}位</b> ／ ${total.toLocaleString("ja-JP")}通り中（<b style="color:#ffd166">上位${topPct(better + 1, total)}%</b>）</div>
     <div style="margin-top:8px">この個体以上が出る確率${sel === "all" ? "" : `（${sel}の中で）`}：<b style="color:#ffd166">${pct(prob)}%</b>${prob > 0 ? `（約${Math.max(1, Math.round(1 / prob)).toLocaleString("ja-JP")}匹に1匹）` : ""}</div>
     ${sel === "all" ? "" : `<div>配列の出現率も含めると：<b>${pct(prob / patterns(p).length)}%</b></div>`}
     <div class="note" style="margin-top:10px;color:#ece6fa">あなたの個体：食材配列 ${sel === "all" ? "全配列の平均" : sel}／性格↑ ${label(PKS.NATURES_UP, c.nu)}／性格↓ ${label(PKS.NATURES_DOWN, c.nd)}<br>サブ ${c.subs.slice(0, k).map((x, i) => `Lv${SLOTS[i]} ${x}`).join("・") || "なし"}</div>
     <div class="note" style="margin-top:10px">最高個体の例：食材配列 ${sel === "all" ? "全配列の平均" : sel}／性格↑ ${label(PKS.NATURES_UP, best.nu)}／性格↓ ${label(PKS.NATURES_DOWN, best.nd)}<br>サブ ${best.subs.slice(0, k).filter(x => x !== "その他").concat(best.subs.slice(0, k).includes("その他") ? [`残り${best.subs.slice(0, k).filter(x => x === "その他").length}枠は何でも可`] : []).join("・")}</div></div>`;
-  return { c, mine, none: max <= 0, ratio: max > 0 ? mine / max : 0, rank: better + 1, total, fmt: fmt(mine), html };
+  return { c, mineBD, mine, none: max <= 0, ratio: max > 0 ? mine / max : 0, rank: better + 1, total, fmt: fmt(mine), html };
 }
 
 const current = () => ({ name: chosen, pat: $("pat").value, nu: $("nu").value, nd: $("nd").value, subs: [0, 1, 2, 3, 4].map(i => $("s" + i).value), evo: Number($("evo").value), lv: level(), rlv: Math.min(100, Math.max(1, Math.round(Number($("curLv").value)) || 50)) });
@@ -338,7 +349,7 @@ async function run() {
   const key = $("key").value;
   const top = Math.max(1e-9, res[0].mine);
   const table = res.length < 2 ? "" : `<div class="box"><b>ランキング（${$("key").selectedOptions[0].textContent}${key === "ing" ? "・" + $("imode").selectedOptions[0].textContent + ($("imode").value === "one" ? "：" + $("ingName").value : "") : ""}）</b>${res.map((r, i) => `<div style="margin-top:10px;font-size:13px">
-    <b>${i + 1}位　${title(r.c)}（Lv${r.c.lv}）</b>　${r.fmt}
+    <b>${i + 1}位　${title(r.c)}（Lv${r.c.lv}）</b>　${r.fmt}${r.mineBD ? `<div class="note">${["きのみ", "食材", "スキル", "おてぼ"].map((n, j) => `${n} ${Math.round(r.mineBD[j]).toLocaleString("ja-JP")}`).join("／")}</div>` : ""}
     <div style="height:10px;border-radius:5px;background:#161029"><div style="height:100%;border-radius:5px;background:#7fd9a8;width:${r.mine / top * 100}%"></div></div>
     ${key === "energy" ? `<span class="note">同種内：最高の${(r.ratio * 100).toFixed(1)}%・${r.rank.toLocaleString("ja-JP")}位／${r.total.toLocaleString("ja-JP")}通り（上位${topPct(r.rank, r.total)}%）</span>` : ""}</div>`).join("")}</div>`;
   $("out").innerHTML = table + res.map(r => r.none ? `<div class="box">${title(r.c)}：この基準の食材は持ってきません</div>` : r.html).join("");
