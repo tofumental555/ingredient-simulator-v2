@@ -1,390 +1,543 @@
-<!DOCTYPE html>
-<html lang="ja">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>個体値チェッカー｜ポケモンスリープ攻略</title>
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&display=swap');
-*{box-sizing:border-box;margin:0;padding:0}
-body{font-family:'Zen Maru Gothic',sans-serif;background:#1d1638;color:#ece6fa;padding:20px 14px 60px}
-main{max-width:520px;margin:0 auto}
-h1{font-size:21px;margin-bottom:12px}
-.box{background:#2a2050;border:1px solid rgba(169,142,232,.3);border-radius:16px;padding:14px;margin-bottom:12px}
-label{display:block;font-size:11px;color:#b3a8d8;margin:8px 0 3px}
-select,input[type=text]{width:100%;padding:9px;border-radius:9px;background:#161029;color:#ece6fa;border:1px solid rgba(169,142,232,.4);font-size:14px}
-.row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-button{width:100%;padding:13px;border:0;border-radius:12px;background:#ffd166;color:#2a1f4d;font-weight:900;font-size:15px}
-.big{font-size:40px;font-weight:900;color:#7fd9a8}
-.note{font-size:11px;color:#9b8fc2;line-height:1.8}
-a{color:#ffd166}
-.chips{display:flex;gap:4px;margin:8px 0}
-.chips button{padding:8px 2px;font-size:12px;background:#161029;color:#b3a8d8}
-.chips button.on{background:#ffd166;color:#2a1f4d}
-#list,.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;max-height:300px;overflow-y:auto}
-#list button,.grid button{background:#161029;color:#ece6fa;font-size:11px;padding:8px 2px;border:2px solid transparent}
-#list button.on,.grid button.on{border-color:#ffd166;background:#3a2d6b}
-.ico{display:flex;align-items:center;justify-content:center;width:40px;height:40px;margin:0 auto 4px;border-radius:50%;font-size:19px;border:2px solid rgba(255,255,255,.35)}
-.chk{display:flex;gap:14px;flex-wrap:wrap;font-size:13px}
-</style>
-</head>
-<body>
-<main>
-<div style="display:flex;align-items:center;gap:8px;font-size:11px;font-weight:800;letter-spacing:0.12em;color:#ffd166;margin-bottom:8px;">✦ POKEMON SLEEP TOOLS</div>
-<div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-bottom:20px;">
-  <a href="index.html" style="padding:8px 16px;border-radius:8px;font-family:'Zen Maru Gothic',sans-serif;font-size:13px;text-decoration:none;box-shadow:0 2px 4px rgba(0,0,0,0.2);background:#ff9f1c;color:#2a1f4d;font-weight:800;">← 食材シミュレーター</a>
-  <a href="optimizer.html" style="padding:8px 16px;border-radius:8px;font-family:'Zen Maru Gothic',sans-serif;font-size:13px;text-decoration:none;box-shadow:0 2px 4px rgba(0,0,0,0.2);background:#6a4cff;color:#fff;font-weight:700;">エナジー最適化</a>
-  <a href="https://www.tofumentalpapa.com/entry/pksl_homepage" style="padding:8px 16px;border-radius:8px;font-family:'Zen Maru Gothic',sans-serif;font-size:13px;text-decoration:none;box-shadow:0 2px 4px rgba(0,0,0,0.2);background:#00a86b;color:#fff;font-weight:700;">ブログ</a>
-</div>
-<h1>🔍 個体値チェッカー</h1>
-<div class="box">
-  <input type="text" id="q" placeholder="🔍 ポケモン名で検索（例：ピカ）">
-  <div class="chips" id="spec"></div>
-  <div id="list"></div>
-  <div id="sel" style="margin-top:8px;font-weight:900;color:#ffd166"></div>
-  <div class="row"><div><label>性格↑</label><select id="nu"></select></div><div><label>性格↓</label><select id="nd"></select></div></div>
-  <label>食材配列（全配列＝配列の違いを平均して比べる）</label><select id="pat"></select>
-  <div class="row"><div><label>スキルレベル</label><select id="slm"><option value="max">最大</option><option value="evo">進化分のみ</option></select></div>
-  <div><label>進化回数（進化分のみの場合）</label><select id="evo"><option value="0">0回（Lv1）</option><option value="1">1回（Lv2）</option><option value="2">2回（Lv3）</option></select></div></div>
-  <div id="subs" class="row"></div>
-  <div class="row">
-    <div><label>評価基準</label><select id="key"><option value="energy">エナジー（きのみ＋食材＋スキル）</option><option value="ing">食材数</option><option value="skill">スキル発動回数</option></select></div>
-    <div><label>評価レベル（ポケモンごと）</label><input type="number" id="lv" min="1" max="100" value="50" inputmode="numeric" style="width:100%;padding:9px;border-radius:9px;background:#161029;color:#ece6fa;border:1px solid rgba(169,142,232,.4);font-size:16px"></div>
-  </div>
-  <div class="chips" id="lvs"><button type="button" data-v="10">Lv10</button><button type="button" data-v="25">Lv25</button><button type="button" data-v="50">Lv50</button><button type="button" data-v="60">Lv60</button><button type="button" data-v="70">Lv70</button><button type="button" data-v="80">Lv80</button></div>
-  <div class="row" id="bulk" style="margin-bottom:6px">
-    <button type="button" data-all="same" style="padding:9px;font-size:12px"></button>
-    <button type="button" data-all="now" style="padding:9px;font-size:12px">全部 現在レベルにする</button></div>
-  <div class="note" id="lvNote"></div>
-  <div id="ingBox" style="display:none"><label>食材の集計方法</label><select id="imode"><option value="count">全食材の個数</option><option value="one">特定の食材の個数</option><option value="energy">全食材のエナジー</option></select>
-  <div id="oneBox" style="display:none"><label>集計する食材</label><select id="ingName"></select></div></div>
-  <label>チームのおてぼ（自分以外の4体のうち何体が持っているか）</label><select id="team"><option value="0">0体</option><option value="1">1体</option><option value="2">2体</option><option value="3">3体</option><option value="4">4体</option></select>
-  <label><input type="checkbox" id="tap"> 睡眠中も毎分タップする</label>
-  <label style="margin-top:12px">サブスキル抽選前提：金スキル確定にする枠</label>
-  <div class="chk"><span><input type="checkbox" class="gold" value="0"> Lv10</span><span><input type="checkbox" class="gold" value="1"> Lv25</span><span><input type="checkbox" class="gold" value="2"> Lv50</span></div>
-</div>
-<div class="box">
-  <div style="font-weight:900;font-size:14px;margin-bottom:8px">📂 登録ポケモンを比較に追加</div>
-  <input type="text" id="sq" placeholder="🔍 ポケモン名・保存名で検索">
-  <div class="chips" id="sspec"></div>
-  <div id="saved" class="grid"></div>
-</div>
-<button type="button" id="add" style="background:#a98ee8;margin-bottom:8px">＋ この個体を比較に追加</button>
-<div id="cmp"></div>
-<button id="go" disabled>読み込み中…</button>
-<div id="out" style="margin-top:12px"></div>
-<p class="note">
-・1日（起床15.5時間＋睡眠8.5時間）、げんき81以上で計算した目安です。キャンプチケットとフィールドボーナスは含みません。<br>
-・エナジーは、きのみと食材の基礎エナジーの合計です。料理の倍率は含みません。スキルは、エナジー獲得系・食材獲得系・きのみバースト系（自分の分のみ）・きのみゾーンの固定エナジーを加算します。回復、料理チャンス、鍋拡張、おてつだい系は加算しません。<br>
-・「進化分のみ」は、1＋進化回数＋スキルレベルアップのサブスキルで計算します。<br>
-・サブスキルの出現率は、白12.5％・青6％・金2％（1種あたり）とし、取得済みを除いて枠ごとに抽選します。金確定の枠は、残りの金スキル（全7種）から均等に抽選します。<br>
-・性格25種と食材配列は、それぞれ均等に出る仮定です。順位は、確率で重み付けしない組み合わせの数で数えます。
-</p>
-</main>
-<script src="calc.js?v=7.0"></script>
-<script>
-const $ = id => document.getElementById(id);
-const SLOTS = [10, 25, 50, 70, 80];
-const RATE = { gold: 2, blue: 6, white: 12.5 }, COUNT = { gold: 7, blue: 6, white: 4 };
+/* エナジー最適化ツール v8.5 追加分：きのみゾーン／月曜3食モード
+   optimizer.js (v8.2) の「後」に読み込む */
+(() => {
+/* ---- 睡眠中タップなしのスキル回数：E[min(発動回数, 上限)] に修正（optimizer.js の該当行を読み替える） ---- */
+window.pksCapExp = (lam, p, cap) => {   // lam＝平均発動回数, p＝1回あたりの発動率
+  if (lam <= 0 || p <= 0) return 0;
+  const n = lam / p, p0 = Math.pow(1 - Math.min(p, 1), n);
+  if (cap === 1) return 1 - p0;
+  const p1 = n >= 1 ? n * p * Math.pow(1 - p, n - 1) : lam;
+  return 2 - 2 * p0 - p1;
+};
+const patch = (fn, re, to) => {
+  const src = fn.toString();
+  if (!re.test(src)) { console.warn("夜のスキル回数の修正を適用できませんでした：" + fn.name); return fn; }
+  return (0, eval)("(" + src.replace(re, to) + ")");
+};
+simulate = patch(simulate, /const room = Math\.max\(0, c\.capNight - nightTrig\[i\]\);\s*trig = Math\.min\(trig, room\); nightTrig\[i\] \+= trig;/,
+  "const a = nightTrig[i], b = a + trig; trig = pksCapExp(b, c.skillRate, c.capNight) - pksCapExp(a, c.skillRate, c.capNight); nightTrig[i] = b;");
+dailyStats = patch(dailyStats, /Math\.min\(sleepTrig, c\.capNight\)/, "pksCapExp(sleepTrig, c.skillRate, c.capNight)");
+const ZE = [1408, 2002, 2762, 3813, 5264, 7274];   // サイコブレイクのエナジー Lv1〜6
+const ZP = [0.6, 0.8, 1.0, 1.2, 1.6, 2.0];         // きのみゾーン上昇％ Lv1〜6
+const ZMAX = 24;
 const TYPES = "ノーマル ほのお みず でんき くさ こおり かくとう どく じめん ひこう エスパー むし いわ ゴースト ドラゴン あく はがね フェアリー".split(" ");
-const TCOL = "#9a9a8a #e8663c #4c8fe0 #e5b800 #55a84a #5cc3cf #c9503f #9d55b5 #b98d4a #7f9fe0 #e8608e #8ea52a #a99a5c #6c5a9e #5a64d6 #6a554c #6f97a8 #e88bc0".split(" ");
-const SPEC = { "きのみ": "🍒", "食材": "🍳", "スキル": "⚡", "オール": "⭐" };
-let chosen = "", spec = "", LIST = [];
-let DB = [], EN = null;
-const opt = (v, l) => `<option value="${v}">${l}</option>`;
-const kana = t => t.replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0) + 96));
-const species = () => DB.find(p => p.name === chosen);
-const patterns = p => ["aaa", "aab", "aac", "abb", "aba", "abc"].filter(x => p.ingredientC || !x.endsWith("c"));
-const LVUP = ["スキルレベルアップM", "スキルレベルアップS"];
-const allSubs = () => PKS.SUB_SKILLS.concat(LVUP.filter(x => !PKS.SUB_SKILLS.some(y => y.replace("アップ", "") === x.replace("アップ", ""))));
+const KEY = "pks_opt_addon_v83";
+let st = { monday3: false, type: "エスパー", zone: 0 };
+try { Object.assign(st, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} };
 
-function fill() {
-  const q = kana($("q").value.trim());
-  $("list").innerHTML = DB.filter(p => kana(p.name).includes(q) && (!spec || p.category === spec)).map(p =>
-    `<button type="button" data-n="${p.name}" class="${p.name === chosen ? "on" : ""}"><span class="ico" style="background:${TCOL[TYPES.indexOf(p.type)] || "#777"}">${SPEC[p.category] || "⭐"}</span>${p.name}</button>`).join("") || "該当なし";
-}
-function onSpecies(name) {
-  chosen = name;
-  const p = species(), cur = $("pat").value;
-  if (!p) return;
-  $("sel").textContent = `選択中：${p.name}（${p.type}・${p.category}）`;
-  $("pat").innerHTML = opt("all", "全配列") + patterns(p).map(x => opt(x, x)).join("");
-  $("pat").value = p.category !== "食材" ? "all" : (patterns(p).includes(cur) ? cur : "aaa");
-  $("out").innerHTML = "";
-  fill();
-}
+const _settings = getSettings;
+getSettings = () => Object.assign(_settings(), {
+  monday3: st.monday3, zoneType: st.type, camp: campTicket,
+  stage: (document.getElementById("enMode")?.selectedOptions[0]?.textContent || "").replace(/（.*）/, ""),
+  carryZone: Math.min(ZMAX, Math.max(0, Number(st.zone) || 0))
+});
 
-// スキル1回あたりのエナジー（エナジーに直結しないスキルは0）
-const STOCK = [[600,1020,1500,2040,2640,3300,4020,4920,6480,8880,12120],[853,1450,2132,2900,3753,4691,5715,6995,9213,12625,17231],[1177,2001,2943,4002,5179,6474,7886,9652,12712,17420,23776],[1625,2763,4063,5526,7151,8939,10889,13327,17552,24052,32827],[2243,3813,5607,7626,9869,12336,15028,18393,24225,33197,45309],[3099,5268,7747,10536,13635,17044,20763,25412,33469,45865,62600],[4502,7653,11255,15307,19809,24761,30163,36916,48621,66629,90940]];
-const ING6 = [6,8,11,14,17,21,24];
-function skillEnergy(p, sl, berry) {
-  const SE = EN.skillEnergy, N = SE.names.jp, t = p.skillType || "", at = a => a[Math.min(sl, a.length) - 1];
-  const ingAvg = EN.ingredients.reduce((a, i) => a + i.base, 0) / EN.ingredients.length;
-  if (p.skillIngredients && p.skillIngredients.length && p.skillIngCount > 0)
-    return p.skillIngCount * p.skillIngredients.reduce((a, n) => a + ((EN.ingredients.find(i => i.jp === n) || {}).base || 0), 0) / p.skillIngredients.length;
-  if (p.name === "ミュウツー") return at([1408,2002,2762,3813,5264,7274]);
-  if (p.name === "ミミッキュ") return at([8,10,15,17,19,21]) * 1.36 * berry;
-  if (t === "りゅうせいぐん") return at([12,21,29,38,43,48]) * berry;
-  if (t === "みかづきのいのり") return at([5,9,13,17,21,25]) * berry;
-  if (t === SE.berryBurst.jp) return at(SE.berryBurst.own) * berry;
-  if (t === "食材ゲットS") return ingAvg * (p.name === "デリバード" ? at([4,6,8,10,12,15,17]) : /プラスル|ハイなすがた/.test(p.name) ? at([5,7,9,11,13,16,18]) : at(ING6));
-  if (t === "ビルドアップ") return ingAvg * at(ING6);
-  if (t === "ナイトメア") return at([2640,3753,5178,7149,9870,13638,18515]);
-  if (t === "たくわえる") {
-    let norm = 0, ev = 0;
-    for (let k = 0; k <= 9; k++) { const w = Math.pow(0.75, k); norm += w; ev += w * (k < 9 ? 0.25 : 1) * at(STOCK)[k]; }
-    return ev / norm;
+/* ---- きのみゾーン ---- */
+const _detect = detectSkillKind;
+detectSkillKind = p => p.name === "ミュウツー" ? "berryZone" : _detect(p);
+const _params = skillParams;
+skillParams = (p, kind, L, m) => {
+  const P = _params(p, kind, L, m);
+  if (kind === "berryZone") { const i = Math.min(6, L) - 1; P.val = ZE[i]; P.step = ZP[i]; P.zType = p.type; }
+  return P;
+};
+const _prep = prepCandidate;
+prepCandidate = (s, set) => {
+  const c = _prep(s, set);
+  if (c && c.kind === "berryZone") { c.noCopy = true; c.step = c.skTab[c.slEff].step; c.zType = c.pokemon.type; }
+  return c;
+};
+let run = null;   // シミュレーション中のゾーンの状態
+const boost = type => run.C.forEach((c, i) => {
+  if (c.pokemon.type === type) c.perBerry = run.base[i] * (1 + run.zone[type] / 100);
+});
+const _apply = applySkill;
+applySkill = (P, trig, i, T, C, s, set, X) => {
+  if (P.kind === "heal2") {   // いやしのはどう：自分を含むランダムな2匹がげんき回復＋おてつだい即完了
+    const share = Math.min(2, T.length) / T.length;
+    const nH = T.some(j => C[j].name === P.latiosName) ? P.helpsL : P.helps;
+    for (const j of T) { X.add[j] += trig * P.val * share; X.extraH[j] += trig * nH * share; }
+    return;
   }
-  if (t === N.S) return at(SE.charge_S);
-  if (t === N.M) return at(SE.charge_M);
-  if (t === N.S_random) return (at(SE.charge_S_random_min) + at(SE.charge_S_random_max)) / 2;
-  return 0;
-}
+  if (P.kind !== "berryZone") return _apply(P, trig, i, T, C, s, set, X);
+  X.skillE += trig * P.val * (1 + set.field);
+  run.zone[P.zType] = Math.min(ZMAX, (run.zone[P.zType] || 0) + trig * P.step);
+  boost(P.zType);
+};
+const _sim = simulate;
+simulate = (sched, C, set, track, opts) => {
+  run = { C, base: C.map(c => c.perBerry), zone: {} };
+  if (set.carryZone > 0) { run.zone[set.zoneType] = set.carryZone; boost(set.zoneType); }
+  try { const r = _sim(sched, C, set, track, opts); r.zone = run.zone; return r; }
+  finally { C.forEach((c, i) => c.perBerry = run.base[i]); }
+};
+const _core = isCoreRole;
+isCoreRole = (c, set) => c.kind === "berryZone" || _core(c, set);
 
-// 夜にためられる回数の期待値：上限（1回か2回）を超える分は消えるので、E[min(発動回数, 上限)] で計算する
-function cappedSkill(n, p, cap) {
-  if (n <= 0 || p <= 0) return 0;
-  const p0 = Math.pow(1 - p, n), p1 = n >= 1 ? n * p * Math.pow(1 - p, n - 1) : n * p;
-  return cap === 1 ? 1 - p0 : 2 - 2 * p0 - p1;
-}
-
-// 1個体の1日あたりの成績
-function evaluate(p, ind, key, tap, evo) {
-  const st = PKS.pokemonStats(p, ind, { camp: false, campSpeed: 1, campInv: 1, timeMult: 1, ingPlus: 0, invPlus: 0, skillRateMult: 1, extraPerHelp: 0 });
-  const n = st.cnt;
-  const speed = Math.min(n("おてスピM") * 0.14 + n("おてスピS") * 0.07 + (n("おてぼ") + Number($("team").value)) * 0.05, 0.35);
-  const perHour = 3600 / (st.baseTime * (1 - speed) * 0.45);
-  const awake = 15.5 * perHour, night = 8.5 * perHour;
-  const nightOk = tap ? night : Math.min(night, st.helpsUntilFull);
-  const ingHelps = awake + nightOk;
-  const cap = p.category === "スキル" || p.category === "オール" ? 2 : 1;
-  const trig = awake * st.skillRate + (tap ? nightOk * st.skillRate : cappedSkill(nightOk, st.skillRate, cap));
-  if (key === "skill") return trig;
-  if (key === "ing") {
-    const mode = $("imode").value;
-    return ingHelps * st.fr * st.ingList.reduce((a, x) => a + (mode === "one" && x[0] !== $("ingName").value ? 0
-      : x[1] * (mode === "energy" ? ((EN.ingredients.find(i => i.jp === x[0]) || {}).base || 0) : 1)), 0);
+/* ミュウツーの編成を月曜朝から1区切りずつ伸ばして比べる */
+const _refine = refineGen;
+refineGen = function* (search, C, set, R) {
+  yield* _refine(search, C, set, R);
+  search.zoneTable = [];
+  if (C.length <= set.teamSize) return;
+  const zs = C.map((c, i) => c.kind === "berryZone" && !c.pinned ? i : -1).filter(i => i >= 0);
+  for (const x of zs) {
+    const start = search.best;
+    const mates = C.map((c, i) => i).filter(i => i !== x && C[i].pokemon.type === C[x].pokemon.type)
+      .sort((a, b) => C[b].soloVal - C[a].soloVal).slice(0, 3);
+    let best = start, bv = strictTotal(start, C, set, R);
+    const table = [];
+    // K＝編成する区切りの数（0＝使わない、1＝月曜の朝〜昼まで … 21＝週末まで）
+    for (let K = 0; K <= 21; K++) {
+      const vars = new Map();
+      for (const y of [null, ...mates]) for (let q = 0; q < set.teamSize; q++) {
+        const sc = start.map((blk, b) => {
+          const t = blk.slice();
+          if (b < K) { if (!t.includes(x) && !C[t[q]].pinned) t[q] = x; }
+          else if (t.includes(x)) {
+            const sub = [y, start[b][q], ...mates, ...C.keys()].find(z => z !== null && z !== x && !t.includes(z));
+            if (sub !== undefined) t[t.indexOf(x)] = sub;
+          }
+          return t;
+        });
+        if (schedOk(sc, C)) vars.set(JSON.stringify(sc), sc);
+      }
+      const ranked = [];
+      for (const sc of vars.values()) {
+        ranked.push({ sc, v: evaluatePlan(sc, C, set, R).total });
+        if (ranked.length % 4 === 0) yield 1;
+      }
+      ranked.sort((a, b) => b.v - a.v);
+      let top = -Infinity;
+      for (const r of ranked.slice(0, 2)) {
+        const v = strictTotal(r.sc, C, set, R);
+        if (v > top) top = v;
+        if (v > bv) { bv = v; best = r.sc; }
+        yield 1;
+      }
+      if (top > -Infinity) table.push({ K, v: top });
+    }
+    search.zoneTable.push({ name: C[x].label, table });
+    if (best !== start) { search.best = best; search.bestEv = evaluatePlan(best, C, set, R); }
   }
-  const b = (EN.berry.types.find(t => t.jp === p.type) || {}).base || 0;
-  const berry = Math.max(b + ind.lv - 1, Math.round(b * Math.pow(1.025, ind.lv - 1)));
-  const ingE = st.ingList.reduce((a, x) => a + x[1] * ((EN.ingredients.find(i => i.jp === x[0]) || {}).base || 0), 0);
-  const k = SLOTS.filter(x => x <= ind.lv).length;
-  const up = ind.subs.slice(0, k).reduce((a, x) => a + (/スキルレベル.*M/.test(x) ? 2 : /スキルレベル.*S/.test(x) ? 1 : 0), 0);
-  const sl = evo === null ? 7 : Math.min(7, 1 + evo + up);
-  return (ingHelps * (1 - st.fr) + (night - nightOk)) * st.bp * berry + ingHelps * st.fr * ingE + trig * skillEnergy(p, sl, berry);
-}
+};
 
-// 性格25種を、計算上の↑↓の組にまとめる（EXPは影響なし）
-function natures() {
-  const kinds = [["speedUp", "speedDown"], ["healUp", "healDown"], ["foodUp", "foodDown"], ["skillUp", "skillDown"], ["other", "other"]];
-  const m = new Map();
-  kinds.forEach((u, i) => kinds.forEach((d, j) => {
-    const key = i === j ? "other,other" : `${u[0]},${d[1]}`;
-    if (i === j && m.has(key) && i > 4) return;
-    m.set(key, (m.get(key) || 0) + 1 / 25);
-  }));
-  return [...m].map(([k, w]) => ({ nu: k.split(",")[0], nd: k.split(",")[1], w }));
+/* ---- 月曜3食：備蓄＋月曜に集まる食材（期待値）で作れる最大の3品。月曜の朝〜昼・昼〜夜の5体も一緒に選ぶ ---- */
+function fixMon(sched, C, team) {
+  const t = team.map(c => C.indexOf(c));
+  return sched.map((blk, b) => b < 2 ? t.slice() : blk);
 }
-
-// サブスキルの希少度
-const rarity = n => /きのみの数|おてぼ|睡眠|げんき|かけら|リサーチ|レベル.*M/.test(n) ? "gold" : /レベル/.test(n) ? "blue" : /S$/.test(n) ? "white" : "blue";
-// k枠ぶんを順に抽選した確率。影響しないスキルは希少度ごとの個数だけ持つ
-function subSets(k, goldSlots) {
-  const rel = allSubs().filter(s => s !== "その他");
-  let states = new Map([["|0,0,0", 1]]);
-  const R = ["gold", "blue", "white"];
-  const other = R.map(r => COUNT[r] - rel.filter(s => rarity(s) === r).length);
-  for (let slot = 0; slot < k; slot++) {
-    const next = new Map(), gold = goldSlots.includes(slot);
-    for (const [key, w] of states) {
-      const [a, b] = key.split("|"), set = a ? a.split(",") : [], used = b.split(",").map(Number);
-      const cand = [];
-      rel.forEach(s => { if (!set.includes(s)) cand.push([rarity(s), s]); });
-      R.forEach((r, i) => { for (let n = used[i]; n < other[i]; n++) cand.push([r, null, i]); });
-      const ok = cand.filter(c => !gold || c[0] === "gold");
-      const total = ok.reduce((t, c) => t + (gold ? 1 : RATE[c[0]]), 0);
-      for (const [r, name, i] of ok) {
-        const u = used.slice(); if (!name) u[i]++;
-        const id = (name ? set.concat(name).sort() : set).join(",") + "|" + u.join(",");
-        next.set(id, (next.get(id) || 0) + w * (gold ? 1 : RATE[r]) / total);
+// この編成で作れる、合計エナジー最大の3品（near＝1つ上の候補に足りない食材数）
+function bestTriple(sim, set, R, E, order) {
+  const caps = mealCapacities(sim.accPot, set);
+  const have = [new Float64Array(KN), new Float64Array(KN), new Float64Array(KN)];
+  for (let m = 0; m < 3; m++) for (let k = 0; k < KN; k++)
+    have[m][k] = (m ? have[m - 1][k] : (set.stockVec ? set.stockVec[k] : 0)) + sim.supBy[m * KN + k];
+  const stock = set.stockVec ? 0 : set.stockN;
+  const short = (t) => {   // t品目まで作るのに必要な備蓄の超過分
+    const cum = new Float64Array(KN), def = new Float64Array(KN);
+    t.forEach((j, m) => { for (let k = 0; k < KN; k++) { cum[k] += R[j].need[k]; def[k] = Math.max(def[k], cum[k] - have[m][k]); } });
+    return def.reduce((a, b) => a + b, 0) - stock;
+  };
+  const list = [0, 1, 2].map(m => order.filter(j => R[j].count <= caps[m]));
+  if (list.some(l => !l.length)) return null;
+  const mx = list.map(l => E[l[0]]);
+  let best = null, v = 0, near = Infinity;
+  for (const a of list[0]) {
+    if (E[a] + mx[1] + mx[2] <= v) break;
+    if (short([a]) > 1e-7) continue;
+    for (const b of list[1]) {
+      if (E[a] + E[b] + mx[2] <= v) break;
+      if (short([a, b]) > 1e-7) continue;
+      for (const c of list[2]) {
+        const x = E[a] + E[b] + E[c];
+        if (x <= v) break;
+        const sh = short([a, b, c]);
+        if (sh <= 1e-7) { v = x; best = [a, b, c]; break; }
+        near = Math.min(near, sh);
       }
     }
-    states = next;
   }
-  const merged = new Map(), choose = (n, r) => { let x = 1; for (let i = 1; i <= r; i++) x = x * (n - r + i) / i; return x; };
-  for (const [key, w] of states) {
-    const [a, b] = key.split("|"), c = b.split(",").reduce((t, u, i) => t * choose(other[i], Number(u)), 1);
-    const m = merged.get(a) || { w: 0, c: 0 };
-    merged.set(a, { w: m.w + w, c: m.c + c });
-  }
-  return [...merged].map(([a, m]) => { const set = a ? a.split(",") : []; return { subs: [0, 1, 2, 3, 4].map(i => set[i] || "その他"), w: m.w, c: m.c }; });
+  return best && { v, near, names: best.map(j => R[j].jp) };
 }
-
-function judge(c) {
-  const p = DB.find(x => x.name === c.name), key = $("key").value, lv = c.lv, tap = $("tap").checked;
-  
-  const k = SLOTS.filter(x => x <= lv).length;
-  const base = { p: p.name, lv, sl: 6 }, evo = $("slm").value === "evo" ? c.evo : null;
-  const sel = c.pat, pats = sel === "all" ? patterns(p) : [sel];
-  const avg = ind => pats.reduce((a, pat) => a + evaluate(p, Object.assign({}, ind, { pat }), key, tap, evo), 0) / pats.length;
-  const mine = avg(Object.assign({}, base, { nu: c.nu, nd: c.nd, subs: c.subs.map((x, i) => i < k ? x : "その他") }));
-  const sets = subSets(k, [...document.querySelectorAll(".gold:checked")].map(x => Number(x.value))), nats = natures();
-  let max = -1, best = null, prob = 0, better = 0, total = 0;
-  for (const s of sets) for (const n of nats) {
-    const ind = Object.assign({}, base, { nu: n.nu, nd: n.nd, subs: s.subs });
-    const v = avg(ind), count = s.c * Math.round(n.w * 25);
-    if (v > max) { max = v; best = ind; }
-    total += count;
-    if (v > mine * (1 + 1e-9)) better += count;
-    if (v >= mine * (1 - 1e-9)) prob += s.w * n.w;
-  }
-  // 最高個体のうち、外しても成績が変わらない枠は「何でも可」にする（スキルレベル系から先に確認）
-  if (best) {
-    const subs = best.subs.slice();
-    [...Array(k).keys()].sort((a, b) => /スキルレベル/.test(subs[b]) - /スキルレベル/.test(subs[a])).forEach(i => {
-      const t = subs.slice(); t[i] = "その他";
-      if (avg(Object.assign({}, best, { subs: t })) >= max * (1 - 1e-12)) subs[i] = "その他";
-    });
-    best = Object.assign({}, best, { subs });
-  }
-  // 比較対象にない構成になっていないかを確認する
-  const open_ = c.subs.slice(0, k).filter(x => x !== "その他"), warn = [];
-  if (new Set(open_).size < open_.length) warn.push("同じサブスキルが2枠以上に入っています");
-  const badGold = [...document.querySelectorAll(".gold:checked")].map(x => Number(x.value)).filter(i => i < k && c.subs[i] !== "その他" && rarity(c.subs[i]) !== "gold");
-  if (badGold.length) warn.push(`金スキル確定にしたLv${badGold.map(i => SLOTS[i]).join("・")}の枠が、金スキルではありません`);
-  if (mine > max * (1 + 1e-9) && !warn.length) warn.push("原因不明で最高個体を上回りました。この画面を開発者に共有してください");
-  const label = (list, v) => (list.find(x => x[0] === v) || [])[1] || v;
-  const fmt = v => key === "energy" || (key === "ing" && $("imode").value === "energy") ? Math.round(v).toLocaleString("ja-JP") : key === "skill" ? `${v.toFixed(2)}回/日` : `${v.toFixed(1)}個/日`;
-  const pct = x => x >= 0.01 ? (x * 100).toFixed(1) : (x * 100).toPrecision(2);
-  const html = `<div class="box">
-    <div style="font-weight:900;color:#ffd166">${title(c)}　Lv${lv}（サブスキル${k}個）</div>
-    ${warn.length ? `<div style="color:#ff9e9e;font-size:12px;margin-bottom:6px">⚠ ${warn.join("／")}</div>` : ""}<div class="note">最高個体に対して</div><div class="big">${max > 0 ? (mine / max * 100).toFixed(1) : "0"}%</div>
-    <div>あなたの個体：${fmt(mine)} ／ 最高：${fmt(max)}</div>
-    <div style="margin-top:10px;font-size:18px">順位：<b style="color:#ffd166">${(better + 1).toLocaleString("ja-JP")}位</b> ／ ${total.toLocaleString("ja-JP")}通り中（<b style="color:#ffd166">上位${topPct(better + 1, total)}%</b>）</div>
-    <div style="margin-top:8px">この個体以上が出る確率${sel === "all" ? "" : `（${sel}の中で）`}：<b style="color:#ffd166">${pct(prob)}%</b>${prob > 0 ? `（約${Math.max(1, Math.round(1 / prob)).toLocaleString("ja-JP")}匹に1匹）` : ""}</div>
-    ${sel === "all" ? "" : `<div>配列の出現率も含めると：<b>${pct(prob / patterns(p).length)}%</b></div>`}
-    <div class="note" style="margin-top:10px;color:#ece6fa">あなたの個体：食材配列 ${sel === "all" ? "全配列の平均" : sel}／性格↑ ${label(PKS.NATURES_UP, c.nu)}／性格↓ ${label(PKS.NATURES_DOWN, c.nd)}<br>サブ ${c.subs.slice(0, k).map((x, i) => `Lv${SLOTS[i]} ${x}`).join("・") || "なし"}</div>
-    <div class="note" style="margin-top:10px">最高個体の例：食材配列 ${sel === "all" ? "全配列の平均" : sel}／性格↑ ${label(PKS.NATURES_UP, best.nu)}／性格↓ ${label(PKS.NATURES_DOWN, best.nd)}<br>サブ ${best.subs.slice(0, k).filter(x => x !== "その他").concat(best.subs.slice(0, k).includes("その他") ? [`残り${best.subs.slice(0, k).filter(x => x === "その他").length}枠は何でも可`] : []).join("・")}</div></div>`;
-  return { c, mine, none: max <= 0, ratio: max > 0 ? mine / max : 0, rank: better + 1, total, fmt: fmt(mine), html };
-}
-
-const current = () => ({ name: chosen, pat: $("pat").value, nu: $("nu").value, nd: $("nd").value, subs: [0, 1, 2, 3, 4].map(i => $("s" + i).value), evo: Number($("evo").value), lv: level() });
-const title = c => c.label && c.label !== c.name ? `${c.name}（${c.label}）` : c.name;
-const level = () => Math.min(100, Math.max(1, Math.round(Number($("lv").value)) || 50));
-function showLevel() {
-  const n = SLOTS.filter(x => x <= level()).length;
-  $("lvNote").textContent = `Lv${level()}で解放されるサブスキル：${n ? n + "個（" + SLOTS.slice(0, n).map(x => "Lv" + x).join("・") + "の枠）" : "なし"}`;
-  $("bulk").firstElementChild.textContent = `全部 Lv${level()} にする`;
-  [...$("lvs").children].forEach(b => b.classList.toggle("on", Number(b.dataset.v) === level()));
-}
-// 順位を上位%に（0.1%未満は有効数字2桁）
-const topPct = (rank, total) => { const x = rank / total * 100; return x >= 0.1 ? x.toFixed(1) : x.toPrecision(2); };
-function drawList() {
-  $("cmp").innerHTML = LIST.length ? `<div class="box">${LIST.map((c, i) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;font-size:13px">
-    <span><b>${i + 1}. ${title(c)}</b><br><span class="note">${c.pat === "all" ? "全配列" : c.pat}／${c.subs.filter(x => x !== "その他").join("・") || "サブなし"}</span></span>
-    <label style="margin:0">Lv<input type="number" class="rowLv" data-i="${i}" min="1" max="100" value="${c.lv}" inputmode="numeric" style="width:64px;margin-left:4px;padding:6px;border-radius:8px;background:#161029;color:#ece6fa;border:1px solid rgba(169,142,232,.4);font-size:16px"></label>
-    <button type="button" data-i="${i}" style="width:64px;padding:8px;font-size:12px">削除</button></div>`).join("")}</div>` : "";
-  $("go").textContent = LIST.length ? `${LIST.length}体を比較する` : "判定する";
-}
-async function run() {
-  const targets = LIST.length ? LIST : [current()], res = [];
-  for (const c of targets) {
-    $("go").textContent = `計算中…（${res.length + 1}/${targets.length}）`;
-    await new Promise(ok => setTimeout(ok, 30));
-    res.push(judge(c));
-  }
-  res.sort((a, b) => b.mine - a.mine);
-  const key = $("key").value;
-  const top = Math.max(1e-9, res[0].mine);
-  const table = res.length < 2 ? "" : `<div class="box"><b>ランキング（${$("key").selectedOptions[0].textContent}${key === "ing" ? "・" + $("imode").selectedOptions[0].textContent + ($("imode").value === "one" ? "：" + $("ingName").value : "") : ""}）</b>${res.map((r, i) => `<div style="margin-top:10px;font-size:13px">
-    <b>${i + 1}位　${title(r.c)}（Lv${r.c.lv}）</b>　${r.fmt}
-    <div style="height:10px;border-radius:5px;background:#161029"><div style="height:100%;border-radius:5px;background:#7fd9a8;width:${r.mine / top * 100}%"></div></div>
-    ${key === "energy" ? `<span class="note">同種内：最高の${(r.ratio * 100).toFixed(1)}%・${r.rank.toLocaleString("ja-JP")}位／${r.total.toLocaleString("ja-JP")}通り（上位${topPct(r.rank, r.total)}%）</span>` : ""}</div>`).join("")}</div>`;
-  $("out").innerHTML = table + res.map(r => r.none ? `<div class="box">${title(r.c)}：この基準の食材は持ってきません</div>` : r.html).join("");
-}
-
-async function init() {
-  try {
-    DB = PKS.normalizeDB(await (await fetch("pokemon_data.json")).json()).filter(p => p.helpTime > 0 && !p.mewIngredients);
-    EN = await (await fetch("energy_data.json")).json();
-    PKS.deepNorm(EN);
-    $("nu").innerHTML = PKS.NATURES_UP.map(x => opt(x[0], x[1])).join("");
-    $("nd").innerHTML = PKS.NATURES_DOWN.map(x => opt(x[0], x[1])).join("");
-    $("subs").innerHTML = SLOTS.map((l, i) => `<div><label>サブスキル Lv${l}</label><select id="s${i}">${allSubs().map(s => opt(s, s)).join("")}</select></div>`).join("");
-    for (let i = 0; i < 5; i++) $("s" + i).value = "その他";
-    const chips = [["", "すべて"], ["きのみ", "🍒きのみ"], ["食材", "🍳食材"], ["スキル", "⚡スキル"], ["オール", "⭐オール"]];
-    $("spec").innerHTML = chips.map(([v, l]) => `<button type="button" data-v="${v}" class="${v ? "" : "on"}">${l}</button>`).join("");
-    $("spec").onclick = e => { const b = e.target.closest("button"); if (!b) return; spec = b.dataset.v; [...$("spec").children].forEach(x => x.classList.toggle("on", x === b)); fill(); };
-    $("list").onclick = e => { const b = e.target.closest("button"); if (!b) return; const top = $("list").scrollTop; onSpecies(b.dataset.n); $("list").scrollTop = top; };
-    $("q").oninput = fill;
-    onSpecies(DB[0].name);
-    $("ingName").innerHTML = EN.ingredients.map(i => opt(i.jp, i.jp)).join("");
-    const show = () => { $("ingBox").style.display = $("key").value === "ing" ? "" : "none"; $("oneBox").style.display = $("imode").value === "one" ? "" : "none"; };
-    $("key").onchange = $("imode").onchange = show;
-    show();
-    // 最適化ツール・食材シミュレーターで保存したポケモン
-    const mine = (PKS.loadSaved().list || []).filter(v => DB.some(p => p.name === v.p));
-    let sspec = "";
-    const drawSaved = () => {
-      const q = kana($("sq").value.trim()), top = $("saved").scrollTop;
-      $("saved").innerHTML = mine.map((v, i) => {
-        const p = DB.find(x => x.name === v.p);
-        if (!kana(v.p + " " + v.label).includes(q) || (sspec && p.category !== sspec)) return "";
-        const added = LIST.some(c => c.sid === v.id);
-        return `<button type="button" data-i="${i}" class="${added ? "on" : ""}"><span class="ico" style="background:${TCOL[TYPES.indexOf(p.type)] || "#777"}">${SPEC[p.category] || "⭐"}</span>${PKS.esc(v.label)}<br><small>${added ? "✓追加済み" : `${v.p} Lv${v.lv}`}</small></button>`;
-      }).join("") || `<span class="note">${mine.length ? "該当なし" : "登録ポケモンがありません"}</span>`;
-      $("saved").scrollTop = top;
-    };
-    $("sspec").innerHTML = chips.map(([v, l]) => `<button type="button" data-v="${v}" class="${v ? "" : "on"}">${l}</button>`).join("");
-    $("sspec").onclick = e => { const b = e.target.closest("button"); if (!b) return; sspec = b.dataset.v; [...$("sspec").children].forEach(x => x.classList.toggle("on", x === b)); drawSaved(); };
-    $("sq").oninput = drawSaved;
-    $("saved").onclick = e => {   // タップで追加、もう一度タップで外す
-      const b = e.target.closest("button"); if (!b) return;
-      const v = mine[Number(b.dataset.i)], at = LIST.findIndex(c => c.sid === v.id);
-      if (at >= 0) LIST.splice(at, 1);
-      else {
-        if (LIST.length >= 10) return;
-        const p = DB.find(x => x.name === v.p);
-        LIST.push({ sid: v.id, name: v.p, label: PKS.esc(v.label), pat: p.category === "食材" && patterns(p).includes(v.pat) ? v.pat : "all",
-          nu: v.nu, nd: v.nd, subs: v.subs.slice(), evo: Number($("evo").value), lv: level(), rlv: v.lv });
+function monPlan(C, set, R) {
+  const { Edish } = recipeEnergy(R, set);
+  const order = R.map((r, j) => j).sort((a, b) => Edish[b] - Edish[a]);
+  const size = Math.min(set.teamSize, C.length), seen = new Map();
+  const score = team => {
+    const key = team.slice().sort((a, b) => a - b).join();
+    if (seen.has(key)) return seen.get(key);
+    let r = null;
+    if (teamOk(team, C) && pinOk(team, C)) {
+      const sim = _simZ(Array.from({ length: 21 }, () => team), C, set, false);
+      const t = bestTriple(sim, set, R, Edish, order);
+      if (t) r = Object.assign(t, { team, e: sim.berryE + sim.skillE });
+    }
+    seen.set(key, r);
+    return r;
+  };
+  const better = (a, b) => a && (!b || a.v > b.v || (a.v === b.v && (a.near < b.near - 0.5 || (Math.abs(a.near - b.near) <= 0.5 && a.e > b.e))));
+  const ings = c => c.fr * c.ingList.reduce((s, x) => s + x[1], 0) / c.base0;
+  const all = C.map((c, i) => i);
+  const seeds = [
+    all.slice().sort((a, b) => ings(C[b]) - ings(C[a])),
+    all.slice().sort((a, b) => (C[b].isPot - C[a].isPot) || ings(C[b]) - ings(C[a])),
+    all.slice().sort((a, b) => C[b].soloVal - C[a].soloVal)
+  ];
+  let best = null;
+  for (const seed of seeds) {
+    let cur = score(makeValidTeam(seed, C, size));
+    let team = cur ? cur.team : makeValidTeam(seed, C, size);
+    for (let pass = 0; pass < 8; pass++) {
+      let next = cur;
+      for (let q = 0; q < size; q++) for (const y of all) {
+        if (team.includes(y)) continue;
+        const t = team.slice(); t[q] = y;
+        const r = score(t);
+        if (better(r, next)) next = r;
       }
-      drawList(); drawSaved();
-    };
-    drawSaved();
-    document.addEventListener("cmpchange", drawSaved);
-    $("lvs").onclick = e => { const b = e.target.closest("button"); if (b) { $("lv").value = b.dataset.v; showLevel(); drawList(); } };
-    $("lv").oninput = () => { showLevel(); drawList(); };
-    showLevel();
-    $("bulk").onclick = e => {   // 比較リスト全員のレベルを一括で設定（手入力の個体は「現在レベル」では変えない）
-      const b = e.target.closest("button"); if (!b) return;
-      if (!LIST.length) { $("lvNote").textContent = "先にポケモンを比較に追加してください"; return; }
-      LIST.forEach(c => { c.lv = b.dataset.all === "same" ? level() : Math.min(100, c.rlv || c.lv); });
-      drawList();
-      $("lvNote").textContent = `比較リストの${LIST.length}体のレベルを変更しました`;
-    };
-    $("cmp").onchange = e => {   // 比較リストの各ポケモンのレベルを変更
-      if (!e.target.classList.contains("rowLv")) return;
-      const c = LIST[Number(e.target.dataset.i)];
-      c.lv = Math.min(100, Math.max(1, Math.round(Number(e.target.value)) || c.lv));
-      e.target.value = c.lv;
-    };
-    $("add").onclick = () => { if (LIST.length >= 10) return; LIST.push(current()); drawList(); };
-    $("cmp").onclick = e => { const b = e.target.closest("button"); if (!b) return;
-      LIST.splice(Number(b.dataset.i), 1); drawList(); document.dispatchEvent(new Event("cmpchange")); };
-    $("go").onclick = async () => {
-      $("go").disabled = $("add").disabled = true;
-      try { await run(); } catch (e) { $("out").textContent = "計算エラー：" + e.message; }
-      $("go").disabled = $("add").disabled = false;
-      drawList();
-    };
-    $("go").disabled = false;
-    $("go").textContent = "判定する";
-  } catch (e) {
-    $("go").textContent = "データを読み込めませんでした";
-    $("out").textContent = e.message;
+      if (next === cur) break;
+      cur = next; team = next.team;
+    }
+    if (better(cur, best)) best = cur;
   }
+  return best && { team: best.team.map(i => C[i]), names: best.names };
 }
-init();
-</script>
-</body>
-</html>
+const _full = fullGen;
+fullGen = function* (C, set, R, ...rest) { if (set.monday3) set.mon = monPlan(C, set, R); yield* _full(C, set, R, ...rest); };
+const _both = bothGen;
+bothGen = function* (C, set, R, ...rest) { if (set.monday3) set.mon = monPlan(C, set, R); yield* _both(C, set, R, ...rest); };
+const _simZ = simulate;
+simulate = (sched, C, set, track, opts) => {
+  const h = set.monday3 && set.mon ? set.mon.team : null;
+  if (!h) return _simZ(sched, C, set, track, opts);
+  const C2 = C.concat(h.filter(x => !C.includes(x)));   // 絞り込み中の探索にも月曜の5体を含める
+  return _simZ(fixMon(sched, C2, h), C2, set, track, opts);
+};
+// 月曜は食材を集めるため、鍋拡張役の途中交代はしない
+const _targets = potTargets;
+potTargets = (P, R, set) => { const t = _targets(P, R, set); if (set.monday3 && set.mon) t[1] = t[2] = Infinity; return t; };
+const _build = buildTimeline;
+buildTimeline = (sim, gs, caps, set, R) => {
+  const T = _build(sim, gs, caps, set, R);
+  const f = set.monday3 && set.mon ? set.mon.names.map(n => R.findIndex(r => r.jp === n)) : null;
+  if (f && f.every(j => j >= 0)) {
+    const P = new Array(21).fill(-1); f.forEach((j, m) => P[m] = j);
+    if (tlEval(P, T).S <= T.stockN + 1e-7) {   // 材料がそろう場合だけ固定する
+      T.fixed3 = f; T.allow0 = [f[0]];
+      for (let m = 0; m < 3; m++) T.cand[m] = [f[m]];
+    }
+  }
+  return T;
+};
+const _eval = tlEval;
+tlEval = (P, T, detail) => {
+  if (T.fixed3) for (let m = 0; m < 3; m++) P[m] = T.fixed3[m];
+  return _eval(P, T, detail);
+};
+const _stock = stockGen;   // 備蓄計算は専用の「月曜朝の大型料理」を使うため対象外
+stockGen = function* (C, set, ...rest) { set.monday3 = false; yield* _stock(C, set, ...rest); };
+
+const _render = renderOptResult;
+renderOptResult = (search, C, set, R, warnings, compact) => {
+  if (set.monday3 && !set.mon) warnings.push("月曜3食モード：備蓄と月曜の食材で3食分を作れないため、適用していません。備蓄か持ち越しを増やしてください");
+  if (set.monday3 && set.mon) {
+    search.best = fixMon(search.best, C, set.mon.team);
+    const caps = mealCapacities(simulate(search.best, C, set, false).accPot, set);
+    warnings.push("月曜3食：" + set.mon.names.map((n, m) => {
+      const r = R.find(x => x.jp === n);
+      return `${"朝昼夜"[m]}：${r.label}（${r.count}個／鍋${Math.round(caps[m])}個）`;
+    }).join("、"));
+    warnings.push("月曜の朝〜昼・昼〜夜の編成：" + set.mon.team.map(c => c.label).join("、") + "。食材と鍋拡張は期待値のため、引きが悪いと作れない場合があります");
+  }
+  const z = simulate(search.best, C, set, false).zone;
+  const txt = Object.entries(z).map(([t, v]) => `${t} +${v.toFixed(1)}%`).join("、");
+  if (txt) warnings.push("週末時点のきのみゾーン（期待値）：" + txt);
+  if (set.priority !== "cook") for (const z of search.zoneTable || []) {
+    if (!z.table.length) continue;
+    const top = Math.max(...z.table.map(r => r.v));
+    const label = K => K === 0 ? "使わない" : `${DAY_NAMES[Math.floor((K - 1) / 3)]}の${BLOCK_LABELS[(K - 1) % 3]}まで`;
+    warnings.push(`${z.name}の編成期間の比較（最良との差）：` + z.table.map(r => `${label(r.K)} ${r.v === top ? "★最良" : "−" + fmtE(top - r.v)}`).join("／"));
+  }
+  const out = _render(search, C, set, R, warnings, compact);
+  if (!compact && lastOptPlan) {   // まとめ画像に使う情報を、結果と一緒に保存する
+    const hours = simulate(search.best, C, set, false).onHours;
+    const top = C.map((c, i) => ({ c, h: hours[i] })).filter(x => x.h > 0).sort((a, b) => b.h - a.h).slice(0, 5).map(x => x.c);
+    const nick = c => !c.label || c.label.startsWith(c.name) ? c.name : `${c.name}(${c.label})`;
+    lastOptPlan.info = { stage: set.stage, camp: set.camp, members: top.map(nick) };
+    saveResult(lastOptHtml, RESULT_KEY, lastOptPlan);
+  }
+  const el = document.getElementById("optResult");
+  if (!compact && el) el.innerHTML = el.innerHTML.replace("・きのみゾーンを含む", "を含む");
+  return out;
+};
+
+/* ---- 画面 ---- */
+const panel = document.querySelector("#tab_cond .pks-panel");
+panel.insertAdjacentHTML("beforeend", `<div style="display:flex;align-items:center;justify-content:space-between;margin-top:14px;">
+  <div><div style="font-size:13px;font-weight:700;">月曜3食は最強料理を確定で作る</div>
+  <div style="font-size:11px;color:var(--pks-text-dim);">週末備蓄＋月曜に集まる食材で作れる最大の3食を選び、月曜の編成も合わせて決めます</div></div>
+  <div class="pks-toggle-wrap${st.monday3 ? " on" : ""}" id="m3Toggle"><div class="pks-toggle"></div></div></div>`);
+const m3 = document.getElementById("m3Toggle");
+m3.onclick = () => { st.monday3 = !st.monday3; m3.classList.toggle("on", st.monday3); save(); };
+document.getElementById("enCarryCC").closest(".field").insertAdjacentHTML("afterend",
+  `<div class="pks-row2"><div class="field"><label for="zType">きのみゾーン：タイプ</label><div class="pks-sw"><select id="zType">${TYPES.map(t => `<option>${t}</option>`).join("")}</select></div></div>
+   <div class="field"><label for="zVal">持ち越す倍率（％・最大24）</label><input type="number" id="zVal" min="0" max="24" step="0.1" inputmode="decimal"></div></div>`);
+const zt = document.getElementById("zType"), zv = document.getElementById("zVal");
+zt.value = st.type; zv.value = st.zone;
+zt.onchange = () => { st.type = zt.value; save(); };
+zv.oninput = () => { st.zone = zv.value; save(); };
+document.getElementById("verStamp").textContent = "ver. 2026-12-29 エナジー最適化ツール v8.5";
+if (ENERGY && pokemonDB.length) renderUnsupportedSkills();
+// 説明タブ：古い注意書きを直し、追加内容を記載する
+const oldNote = [...document.querySelectorAll("#tab_info div")].find(d => !d.children.length && d.textContent.trim().startsWith("※ ゆびをふる"));
+if (oldNote) {
+  oldNote.textContent = oldNote.textContent.replace("・きのみゾーン（サイコブレイク・ミュウツー）", "");
+  oldNote.insertAdjacentHTML("afterend", `<div style="margin:10px 0;"><div style="font-weight:800;color:var(--pks-star-soft);">🆕 v8.5の追加内容</div>
+  ・ きのみゾーン（ミュウツー）に対応しました。スキル発動ごとに、エスパータイプのきのみエナジーが上がります（Lv1〜6で0.6／0.8／1.0／1.2／1.6／2.0％、上限24％）。固定エナジーも加算します<br>
+  ・ 日曜からの持ち越しに、きのみゾーンのタイプと倍率を追加しました<br>
+  ・ ミュウツーの編成期間を、月曜の朝〜昼から1区切りずつ伸ばして比較し、結果に表示します（料理優先モードでは非表示）<br>
+  ・ 「月曜3食は最強料理を確定で作る」モードを追加しました。週末備蓄＋月曜に集まる食材で作れる最大の3食と、月曜の編成を選びます。食材と鍋拡張は期待値のため、発動しないと作れない場合があります（備蓄計算には適用しません）</div>`);
+}
+// 候補ポケモン一覧：タイプ色＋とくいの絵文字アイコンを付け、名前と詳細を2段にする
+const TCOL = "#9a9a8a #e8663c #4c8fe0 #e5b800 #55a84a #5cc3cf #c9503f #9d55b5 #b98d4a #7f9fe0 #e8608e #8ea52a #a99a5c #6c5a9e #5a64d6 #6a554c #6f97a8 #e88bc0".split(" ");
+const SPEC = { "きのみ": "🍒", "食材": "🍳", "スキル": "⚡" };
+function decorate() {
+  document.querySelectorAll("#candList .pks-cand").forEach((row, n) => {
+    const sv = savedPokemon[n], p = sv && pokemonDB.find(x => x.name === sv.p), label = row.querySelector("label");
+    if (!p || !label || label.querySelector(".pks-ico")) return;
+    const text = document.createElement("div");
+    text.style.cssText = "flex:1;min-width:0;";
+    [...label.children].slice(1).forEach(el => text.appendChild(el));
+    const small = text.querySelector("small");
+    if (small) { small.style.cssText = "display:block;margin:2px 0 0;"; small.textContent = `${p.type}｜${small.textContent}`; }
+    const ico = document.createElement("span");
+    ico.className = "pks-ico";
+    ico.textContent = SPEC[p.category] || "⭐";
+    ico.style.cssText = `width:42px;height:42px;flex-shrink:0;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:20px;background:${TCOL[TYPES.indexOf(p.type)] || "#777"};border:2px solid rgba(255,255,255,0.35);`;
+    label.append(ico, text);
+  });
+}
+const _cands = renderCandidateList;
+renderCandidateList = () => { _cands(); decorate(); };
+decorate();
+let specSel = "";   // とくいの絞り込み
+// 検索欄：ひらがな・カタカナどちらでも絞り込める
+const kana = t => String(t).trim().replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0) + 96));
+const searchBox = (id, hint) => `<input type="text" id="${id}" placeholder="${hint}" autocomplete="off" style="margin-bottom:8px;">`;
+document.getElementById("candList").insertAdjacentHTML("beforebegin", searchBox("candSearch", "🔍 候補を検索（例：ミュウ）"));
+const candQ = document.getElementById("candSearch");
+function filterCands() {
+  const q = kana(candQ.value);
+  document.querySelectorAll("#candList .pks-cand").forEach((row, n) => {
+    const sv = savedPokemon[n];
+    if (!sv) return;
+    const cat = pokemonDB.find(x => x.name === sv.p)?.category;
+    row.style.display = kana(sv.p + " " + sv.label).includes(q) && (!specSel || cat === specSel) ? "" : "none";
+  });
+}
+candQ.oninput = filterCands;
+const _decorated = renderCandidateList;
+renderCandidateList = () => { _decorated(); filterCands(); };
+// 追加フォームのポケモン選択欄の絞り込み
+function fillSpecies(q) {
+  const sel = document.getElementById("newcard_p");
+  const list = pokemonDB.filter(p => kana(p.name).includes(kana(q)));
+  if (!sel || !list.length) return;
+  const cur = sel.value;
+  sel.innerHTML = [...new Set(list.map(p => p.type))].sort().map(t =>
+    `<optgroup label="${esc(t)}">${list.filter(p => p.type === t).map(p => `<option value="${esc(p.name)}">${esc(p.name)}</option>`).join("")}</optgroup>`).join("");
+  // 名前が完全一致するものを優先して選ぶ
+  sel.value = list.some(p => p.name === cur) && !q ? cur : (list.find(p => kana(p.name) === kana(q)) || list[0]).name;
+  if (sel.value !== cur) _change("newcard");
+}
+function addSpeciesSearch() {
+  const sel = document.getElementById("newcard_p");
+  if (!sel || document.getElementById("speciesSearch")) return;
+  sel.closest(".pks-sw").insertAdjacentHTML("beforebegin", searchBox("speciesSearch", "🔍 ポケモン名で絞り込み"));
+  document.getElementById("speciesSearch").oninput = e => fillSpecies(e.target.value);
+}
+const _change = onPokemonChange;
+onPokemonChange = pre => { _change(pre); addSpeciesSearch(); };
+const _applyData = applyPokemonData;
+applyPokemonData = (pre, data) => {
+  const box = document.getElementById("speciesSearch");
+  if (pre === "newcard" && box && box.value) { box.value = ""; fillSpecies(""); }
+  return _applyData(pre, data);
+};
+addSpeciesSearch();
+filterCands();
+// とくい別の表示フィルター
+candQ.insertAdjacentHTML("afterend", `<div id="specBar" style="display:flex;gap:4px;margin-bottom:8px;">${[["", "すべて"], ["きのみ", "🍒きのみ"], ["食材", "🍳食材"], ["スキル", "⚡スキル"], ["オール", "⭐オール"]]
+  .map(([v, l]) => `<button type="button" class="pks-tabbtn${v ? "" : " spec-on"}" data-spec="${v}">${l}</button>`).join("")}</div>`);
+const specBtns = [...document.querySelectorAll("#specBar button")];
+const paint = () => specBtns.forEach(b => {
+  const on = b.dataset.spec === specSel;
+  b.style.background = on ? "var(--pks-star)" : "";
+  b.style.color = on ? "#2a1f4d" : "";
+});
+specBtns.forEach(b => b.onclick = () => { specSel = b.dataset.spec; paint(); filterCands(); });
+paint();
+filterCands();
+
+// ④実績：累計エナジーの計画と実績のグラフ
+function drawChart() {
+  const w = activeWeek(), tbl = document.getElementById("dailyTbl");
+  if (!w || !tbl) return;
+  let box = document.getElementById("weekChart");
+  if (!box) { tbl.parentElement.insertAdjacentHTML("beforebegin", `<div id="weekChart" style="margin-bottom:8px;"></div>`); box = document.getElementById("weekChart"); }
+  let sum = 0;
+  const plan = w.plan.dayTot.map(v => sum += v);
+  const act = DAY_NAMES.map((_, d) => { const v = w.actual.act[d]; return v === "" || v == null || !Number.isFinite(Number(v)) ? null : Number(v); });
+  const max = Math.max(1, ...plan, ...act.filter(v => v !== null));
+  const X = d => 44 + d * 46, Y = v => 160 - v / max * 140;
+  const line = (vals, color, dash) => {
+    const pts = vals.map((v, d) => v === null ? null : [X(d), Y(v)]).filter(Boolean);
+    return `<polyline points="${pts.join(" ")}" fill="none" stroke="${color}" stroke-width="2.5" ${dash}/>` + pts.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="3.5" fill="${color}"/>`).join("");
+  };
+  const txt = (x, y, t, a) => `<text x="${x}" y="${y}" font-size="10" fill="#9b8fc2" text-anchor="${a}">${t}</text>`;
+  const short = v => v >= 10000 ? Math.round(v / 10000).toLocaleString("ja-JP") + "万" : fmtE(v);
+  const last = act.reduce((r, v, d) => v === null ? r : d, -1);
+  box.innerHTML = `<div style="font-size:11px;"><span style="color:#ffd166;">- - 計画（累計）</span>　<span style="color:#7fd9a8;">━ 実績（累計）</span></div>
+    <svg viewBox="0 0 340 180" style="width:100%;max-width:520px;display:block;">
+    ${[0, 0.5, 1].map(r => `<line x1="40" x2="326" y1="${Y(max * r)}" y2="${Y(max * r)}" stroke="rgba(169,142,232,0.2)"/>` + txt(37, Y(max * r) + 3, short(max * r), "end")).join("")}
+    ${DAY_NAMES.map((n, d) => txt(X(d), 175, n, "middle")).join("")}
+    ${line(plan, "#ffd166", 'stroke-dasharray="5 4"')}${line(act, "#7fd9a8", "")}</svg>
+    ${last >= 0 && plan[last] > 0 ? `<div style="font-size:12px;">${DAY_NAMES[last]}曜時点：計画の${(act[last] / plan[last] * 100).toFixed(1)}%（差 ${act[last] >= plan[last] ? "+" : ""}${fmtE(act[last] - plan[last])}）</div>` : ""}`;
+}
+const _syncAct = syncActuals;
+syncActuals = () => { _syncAct(); drawChart(); };
+drawChart();
+// 結果：折りたたみ・曜日タブ・X投稿（まとめ画像つき）
+const res = document.getElementById("optResult");
+const btn = (t, f, cls = "pks-tabbtn") => { const b = document.createElement("button"); b.type = "button"; b.className = cls; b.textContent = t; b.onclick = f; return b; };
+function dayTabs(grid) {
+  const cards = [...grid.children], bar = document.createElement("div");
+  bar.style.cssText = "display:flex;gap:3px;margin-bottom:4px;";
+  const show = d => {
+    cards.forEach((c, i) => c.style.display = d < 0 || i === d ? "" : "none");
+    [...bar.children].forEach((b, i) => { const on = i === (d < 0 ? 7 : d); b.style.background = on ? "var(--pks-star)" : ""; b.style.color = on ? "#2a1f4d" : ""; });
+  };
+  [...DAY_NAMES, "全部"].forEach((n, i) => bar.appendChild(btn(n, () => show(i < 7 ? i : -1))));
+  grid.before(bar); show(0);
+}
+// まとめ画像用の丸くて可愛いフォント
+const CUTE = "'Mochiy Pop P One', 'Zen Maru Gothic', sans-serif";
+const fontCss = document.createElement("link");
+fontCss.rel = "stylesheet";
+fontCss.href = "https://fonts.googleapis.com/css2?family=Mochiy+Pop+P+One&display=swap";
+const fontReady = new Promise(ok => { fontCss.onload = fontCss.onerror = ok; });
+document.head.appendChild(fontCss);
+function drawCard(panel) {
+  const cv = document.createElement("canvas"); cv.width = 1200; cv.height = 675;
+  const g = cv.getContext("2d"), info = lastOptPlan.info || { members: [] };
+  const text = (t, x, y, size, color, align = "left", max) => { g.font = `400 ${Math.round(size * 0.9)}px ${CUTE}`; g.fillStyle = color; g.textAlign = align; g.fillText(t, x, y, max); };
+  const box = (x, y, w, h, r, color) => { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); g.fillStyle = color; g.fill(); };
+  const dot = (x, y, r, color) => { g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fillStyle = color; g.fill(); };
+  const grad = (y0, y1, a, b) => { const q = g.createLinearGradient(0, y0, 0, y1); q.addColorStop(0, a); q.addColorStop(1, b); return q; };
+  const NAVY = "#2b2f6b", SUB = "#6b6fa8";
+  // 背景：朝の空・雲・星・月
+  g.fillStyle = grad(0, 675, "#bfe6ff", "#fff4d6"); g.fillRect(0, 0, 1200, 675);
+  [[70, 650, 80], [180, 680, 100], [1040, 670, 90], [1150, 640, 80], [620, 700, 70]].forEach(c => dot(c[0], c[1], c[2], "rgba(255,255,255,0.75)"));
+  dot(1120, 75, 48, "#ffd84d"); dot(1143, 60, 42, "#c3e7fd");
+  [[1030, 40], [1055, 130], [760, 35], [22, 130], [1178, 160]].forEach(p => text("★", p[0], p[1], 22, "#ffc933", "center"));
+  text("ポケスリ 今週の最強編成プラン", 40, 68, 46, NAVY, "left", 900);
+  const tag = (t, x, color) => { g.font = `400 22px ${CUTE}`; const w = g.measureText(t).width + 36; box(x, 88, w, 42, 21, color); text(t, x + 18, 118, 24, "#fff"); return x + w + 12; };
+  if (info.stage !== undefined) tag(info.camp ? "キャンチケあり" : "キャンチケなし", tag(info.stage, 40, "#4a7fe0"), info.camp ? "#f0785a" : "#8a8fb8");
+  // 主役：週間エナジー
+  box(40, 146, 1120, 150, 28, "#fff");
+  text("1週間の予測エナジー", 70, 188, 26, SUB);
+  text(fmtE(lastOptPlan.total), 68, 274, 92, grad(195, 280, "#ffab1f", "#f4542c"), "left", 560);
+  const rows = [...panel.querySelectorAll(".pks-pb-row")].slice(0, 4);
+  ["🍒 きのみ", "⚡ スキル", "🍛 料理", "🍳 追加食材"].forEach((n, k) => {
+    if (!rows[k]) return;
+    const x = 680 + (k % 2) * 238, y = 162 + Math.floor(k / 2) * 62;
+    box(x, y, 226, 56, 14, "#eef4ff");
+    text(n, x + 14, y + 22, 17, SUB);
+    text(rows[k].children[1].textContent, x + 212, y + 47, 25, NAVY, "right", 200);
+  });
+  const card = (x, w, title, color) => { box(x, 312, w, 288, 24, "#fff"); box(x + 16, 326, w - 32, 40, 20, color); text(title, x + w / 2, 355, 23, "#fff", "center", w - 50); };
+  // 曜日ごと（日曜を強調）
+  card(40, 330, "曜日ごとのエナジー", "#4fae86");
+  const max = Math.max(1, ...lastOptPlan.dayTot);
+  lastOptPlan.dayTot.forEach((v, d) => {
+    const h = v / max * 155, x = 62 + d * 43;
+    box(x + 6, 560 - h, 22, Math.max(12, h), 8, d === 6 ? "#f8913c" : "#7fb8f5");
+    text(DAY_NAMES[d], x + 17, 587, 19, NAVY, "center");
+    text(Math.round(v / 10000) + "万", x + 17, 552 - h, 14, d === 6 ? "#e0621c" : SUB, "center", 42);
+  });
+  card(386, 330, "主なメンバー", "#8f6fe0");
+  const members = [...panel.querySelectorAll(".pks-pb-card > .pks-pb-name")].filter(el => !el.closest(".pks-sched-grid") && el.querySelector("span")).slice(0, 5).map(el => {
+    const label = el.firstChild.textContent, p = savedPokemon.find(v => v.label === label)?.p;
+    const hours = (el.parentElement.querySelector(".pks-pb-val")?.textContent || "").split("時間")[0];
+    return (!p ? label : label.startsWith(p) ? p : `${p}(${label})`) + (hours ? ` ${hours}h` : "");
+  });
+  members.forEach((n, k) => {
+    const y = 396 + k * 44;
+    dot(420, y, 16, ["#ffb020", "#9aa8c4", "#d99162", "#7fb8f5", "#7fd0a8"][k]);
+    text(String(k + 1), 420, y + 7, 19, "#fff", "center");
+    text(n, 448, y + 8, 22, NAVY, "left", 256);
+  });
+  // 料理まとめ
+  const cnt = new Map();
+  lastOptPlan.meals.forEach(m => { if (m) cnt.set(m.label, (cnt.get(m.label) || 0) + 1); });
+  const list = [...cnt].sort((a, b) => b[1] - a[1]), made = list.reduce((a, b) => a + b[1], 0);
+  card(732, 428, `作る料理　${made}/21食`, "#f0785a");
+  const shown = list.length > 8 ? list.slice(0, 7) : list;
+  const step = Math.min(52, 216 / Math.max(1, shown.length + (list.length > 8 ? 1 : 0)));
+  shown.forEach(([n, c], k) => {
+    const y = 380 + k * step + step / 2;
+    text(n, 752, y + 7, Math.min(24, step * 0.7), NAVY, "left", 330);
+    text("×" + c, 1140, y + 7, Math.min(28, step * 0.8), "#f4542c", "right");
+  });
+  if (list.length > 8) text(`ほか${list.length - 7}種類`, 752, 380 + 7.5 * step + 7, 18, SUB);
+  box(40, 614, 1120, 48, 24, NAVY);
+  text("あなたの手持ちなら何エナジー？", 70, 647, 27, "#ffe27a", "left", 600);
+  text("simulator.tofumentalpapa.com", 1130, 647, 25, "#fff", "right");
+  return cv.toDataURL("image/png");
+}
+function share(panel, box) {
+  const url = drawCard(panel);
+  const msg = `あなたの手持ちなら何エナジー？⚡\n今週の予測は ${fmtE(lastOptPlan.total)}\nhttps://simulator.tofumentalpapa.com/optimizer.html\n#ポケスリ #ポケモンスリープ`;
+  box.innerHTML = `<img src="${url}" alt="まとめ画像" style="width:100%;border-radius:10px;margin-top:8px;"><p class="pks-note">画像は長押しで保存できます。</p>`;
+  const bytes = Uint8Array.from(atob(url.split(",")[1]), c => c.charCodeAt(0));
+  const file = new File([bytes], "pokesleep_result.png", { type: "image/png" });
+  if (navigator.canShare?.({ files: [file] })) navigator.share({ files: [file], text: msg }).catch(() => {});
+  else window.open("https://twitter.com/intent/tweet?text=" + encodeURIComponent(msg), "_blank");
+}
+function fold() {
+  const panel = res.querySelector(":scope > .pks-panel");
+  if (!panel || panel.dataset.folded) return;
+  panel.dataset.folded = "1";
+  if (lastOptPlan) {
+    const box = document.createElement("div"), b = btn("𝕏 まとめ画像をつけて投稿", () => share(panel, box), "pks-btn-secondary");
+    panel.querySelector(".pks-surplus")?.after(b, box);
+    // 画像に使う文字のフォントを先に読み込む（読み込めなくても8秒で投稿できる）
+    const label = b.textContent;
+    b.disabled = true; b.textContent = "画像のフォントを準備中…";
+    const chars = drawCard.toString() + share.toString() + JSON.stringify(lastOptPlan) + DAY_NAMES.join("") + "0123456789,万×/";
+    Promise.race([
+      fontReady.then(() => document.fonts.load("400 40px 'Mochiy Pop P One'", chars)),
+      new Promise(ok => setTimeout(ok, 8000))
+    ]).catch(() => {}).then(() => { b.disabled = false; b.textContent = label; });
+  }
+  const notes = panel.lastElementChild;
+  if (notes?.classList.contains("pks-extra-item")) notes.insertAdjacentHTML("beforebegin", `<div class="pks-result-section-title">注意書き</div>`);
+  [...panel.querySelectorAll(":scope > .pks-result-section-title")].forEach(title => {
+    const d = document.createElement("details"), sum = document.createElement("summary");
+    d.className = "pks-details"; sum.textContent = title.textContent; d.appendChild(sum);
+    d.open = title.textContent.includes("編成と献立");
+    while (title.nextElementSibling && !title.nextElementSibling.classList.contains("pks-result-section-title")) d.appendChild(title.nextElementSibling);
+    title.replaceWith(d);
+  });
+  const grid = panel.querySelector(".pks-sched-grid");
+  if (grid) dayTabs(grid);
+}
+new MutationObserver(fold).observe(res, { childList: true });
+fold();
+// 説明タブの記述を合わせる
+document.getElementById("tab_info").querySelectorAll(".pks-panel").forEach(panel => panel.childNodes.forEach(n => {
+  if (n.nodeType === 3) n.textContent = n.textContent.replace("自分以外のランダムな2匹", "自分を含むランダムな2匹");
+}));
+})();
